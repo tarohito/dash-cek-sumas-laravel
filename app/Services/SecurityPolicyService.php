@@ -432,8 +432,23 @@ class SecurityPolicyService
 
         $existingTotal = (int) ($input['existingTotalScans'] ?? 0);
         $existingToday = (int) ($input['existingTodayScans'] ?? 0);
+
+        $tzWib = new \DateTimeZone('Asia/Jakarta');
+        $currentDateWib = (new \DateTimeImmutable('@' . $nowSec))->setTimezone($tzWib)->format('Y-m-d');
+        $lastScanDate = null;
+        if (is_array($lastEntry)) {
+            $lastScanDate = self::parseFlexibleScanDate($lastEntry['scannedAtIso'] ?? null)
+                ?? self::parseFlexibleScanDate($lastEntry['scannedAt'] ?? null);
+        }
+        if ($lastScanDate === null) {
+            $lastScanDate = self::parseFlexibleScanDate($input['existingLatestTime'] ?? null)
+                ?? self::parseFlexibleScanDate($input['existingCreatedAt'] ?? null);
+        }
+        $isSameDayWib = $lastScanDate !== null && $lastScanDate->setTimezone($tzWib)->format('Y-m-d') === $currentDateWib;
+        $effectiveExistingToday = $isSameDayWib ? $existingToday : 0;
+
         $newTotalScans = $withinCooldown ? max(1, $existingTotal) : $existingTotal + 1;
-        $newTodayScans = $withinCooldown ? max(1, $existingToday) : $existingToday + 1;
+        $newTodayScans = $withinCooldown ? max(1, $effectiveExistingToday) : $effectiveExistingToday + 1;
 
         $anomalyReasons = [];
         $status = 'valid';

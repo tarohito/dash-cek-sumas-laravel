@@ -167,28 +167,40 @@ class ScanController extends Controller
     {
         $isVerifyRoute = $tagNumber !== null;
         $s = $request->all();
-        $tagLookup = $isVerifyRoute
+        $tagLookup = trim($isVerifyRoute
             ? urldecode($tagNumber)
-            : (string) ($s['latestTagId'] ?? ($s['tagNumber'] ?? ''));
+            : (string) ($s['latestTagId'] ?? ($s['tagNumber'] ?? '')));
+        $pinLookup = trim((string) ($s['pin'] ?? ''));
 
         $tagRecord = null;
         $batchRecord = null;
         if ($tagLookup !== '') {
             $tagRecord = DB::table('tags')->where('tagNumber', $tagLookup)->first();
+            if ($tagRecord && $pinLookup !== '' && strcasecmp(trim((string) ($tagRecord->pin ?? '')), $pinLookup) !== 0) {
+                $tagRecord = null;
+            }
+        } elseif ($pinLookup !== '') {
+            $tagRecord = DB::table('tags')->whereRaw('LOWER(pin) = ?', [strtolower($pinLookup)])->first();
             if ($tagRecord) {
-                $batchRecord = DB::table('batches')->where('id', $tagRecord->batchId)->first();
+                $tagLookup = (string) $tagRecord->tagNumber;
             }
         }
 
-        if ($isVerifyRoute && !$tagRecord) {
-            return response()->json(['success' => false, 'message' => 'Nomor tag fisik tidak ditemukan.'], 404);
+        if ($tagRecord) {
+            $batchRecord = DB::table('batches')->where('id', $tagRecord->batchId)->first();
+        }
+
+        if (!$tagRecord || !$batchRecord) {
+            return response()->json([
+                'success' => false,
+                'recorded' => false,
+                'message' => 'Nomor tag atau PIN tidak terdaftar pada sistem.',
+            ], 404);
         }
 
         $settings = SecurityPolicyService::loadActiveSettings();
         $geoIp = SecurityPolicyService::getGeoIpFromRequest($request);
-        $existingRow = $tagLookup !== ''
-            ? DB::table('scan_points')->where('latestTagId', $tagLookup)->orderByDesc('id')->first()
-            : null;
+        $existingRow = DB::table('scan_points')->where('latestTagId', $tagLookup)->orderByDesc('id')->first();
 
         $existingHistory = [];
         if ($existingRow && !empty($existingRow->scanHistory)) {
@@ -206,10 +218,12 @@ class ScanController extends Controller
 
         $evaluation = SecurityPolicyService::evaluateScanAgainstPolicy([
             'settings' => $settings,
-            'batchEnableGps' => $batchRecord ? ((int) $batchRecord->enableGps !== 0) : true,
+            'batchEnableGps' => (int) $batchRecord->enableGps !== 0,
             'existingTotalScans' => $existingRow ? (int) ($existingRow->totalScans ?? 0) : 0,
             'existingTodayScans' => $existingRow ? (int) ($existingRow->todayScans ?? 0) : 0,
             'existingStatus' => $existingRow->status ?? null,
+            'existingLatestTime' => $existingRow->latestTime ?? null,
+            'existingCreatedAt' => $existingRow->createdAt ?? null,
             'existingHistory' => $existingHistory,
             'gpsGranted' => $gpsGranted,
             'lat' => $latVal,
@@ -244,8 +258,8 @@ class ScanController extends Controller
             ? $existingHistory
             : array_slice(array_merge([$evaluation['historyEntry']], $existingHistory), 0, 50);
 
-        $scanBrand = (string) ($s['brand'] ?? ($batchRecord->brand ?? 'Umum'));
-        $scanProduct = (string) ($s['productType'] ?? ($batchRecord->sku ?? $scanBrand));
+        $scanBrand = (string) ($batchRecord->brand ?: ($s['brand'] ?? 'Umum'));
+        $scanProduct = (string) ($batchRecord->sku ?: ($s['productType'] ?? $scanBrand));
 
         if ($existingRow) {
             $scanId = (string) $existingRow->id;
@@ -276,11 +290,11 @@ class ScanController extends Controller
                 'todayScans' => $evaluation['newTodayScans'],
                 'brand' => $scanBrand,
                 'productType' => $scanProduct,
-                'batchId' => $s['batchId'] ?? ($batchRecord->batchId ?? ''),
+                'batchId' => $batchRecord->batchId ?? ($s['batchId'] ?? ''),
                 'latestTagId' => $tagLookup,
-                'pin' => $s['pin'] ?? ($tagRecord->pin ?? null),
+                'pin' => $tagRecord->pin ?? null,
                 'latestTime' => $evaluation['historyEntry']['scannedAt'],
-                'isB2B' => !empty($s['isB2B'] ?? ($batchRecord->isB2B ?? false)) ? 1 : 0,
+                'isB2B' => !empty($batchRecord->isB2B) ? 1 : 0,
                 'status' => $finalStatus,
                 'anomalyReason' => $evaluation['anomalyReasonText'],
                 'deviceInfo' => $evaluation['historyEntry']['device'],

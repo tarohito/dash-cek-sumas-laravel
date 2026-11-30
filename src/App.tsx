@@ -7233,69 +7233,174 @@ export default function App() {
       return true;
     });
 
-    // Helper cerdas parsing waktu pemindaian (relatif "x menit lalu" & absolut) agar urutan terbaru presisi
+    // Helper parsing timestamp absolut (ISO-8601 maupun format Indonesia "29 Nov 2026, 10.00 WIB")
+    const parseIndonesianDateTimeMs = (raw?: string | null): number | null => {
+      if (!raw) return null;
+      const s = String(raw).trim();
+      if (!s) return null;
+
+      if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
+        const parsed = Date.parse(s);
+        return Number.isFinite(parsed) ? parsed : null;
+      }
+
+      const monthMap: Record<string, string> = {
+        jan: '01', januari: '01',
+        feb: '02', februari: '02',
+        mar: '03', maret: '03',
+        apr: '04', april: '04',
+        mei: '05', may: '05',
+        jun: '06', juni: '06',
+        jul: '07', juli: '07',
+        agt: '08', aug: '08', agustus: '08',
+        sep: '09', sept: '09', september: '09',
+        okt: '10', oct: '10', oktober: '10',
+        nov: '11', november: '11',
+        des: '12', dec: '12', desember: '12',
+      };
+
+      const m = s.match(/(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})(?:[\s,]+(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?)?(?:\s*(WIB|WITA|WIT))?/i);
+      if (m) {
+        const day = m[1].padStart(2, '0');
+        const mon = monthMap[m[2].toLowerCase()];
+        const year = m[3];
+        if (mon) {
+          const hh = (m[4] || '00').padStart(2, '0');
+          const mm = (m[5] || '00').padStart(2, '0');
+          const ss = (m[6] || '00').padStart(2, '0');
+          const tz = (m[7] || 'WIB').toUpperCase();
+          const offset = tz === 'WIT' ? '+09:00' : tz === 'WITA' ? '+08:00' : '+07:00';
+          const parsed = Date.parse(`${year}-${mon}-${day}T${hh}:${mm}:${ss}${offset}`);
+          if (Number.isFinite(parsed)) return parsed;
+        }
+      }
+
+      return null;
+    };
+
+    const isRelativeTimeLabel = (raw: string): boolean => {
+      const s = raw.trim().toLowerCase();
+      return (
+        s.includes('baru saja') ||
+        s.includes('just now') ||
+        /\d+\s*(?:detik|dtk|menit|mnt|m|jam|j|hari|d)\s*(?:yang\s*)?lalu/.test(s)
+      );
+    };
+
+    // Helper cerdas parsing waktu pemindaian terbaru (prioritaskan scanHistory ISO & latestTime agar akurat pada scan ulang maupun beda QR)
     const parseScanTimeScore = (item: any): number => {
-      const str = String(item.latestTime || '').trim().toLowerCase();
+      // 1. Prioritas tertinggi: scannedAtIso terbaru dari riwayat scan (akurat hingga detik untuk semua mode GPS/GeoIP & scan ulang)
+      if (Array.isArray(item.scanHistory) && item.scanHistory.length > 0) {
+        let latestIsoMs = 0;
+        for (const h of item.scanHistory) {
+          if (h?.scannedAtIso) {
+            const ms = Date.parse(String(h.scannedAtIso));
+            if (Number.isFinite(ms) && ms > latestIsoMs) {
+              latestIsoMs = ms;
+            }
+          }
+        }
+        if (latestIsoMs > 0) return latestIsoMs;
+      }
+
+      const rawLatest = String(item.latestTime || '').trim();
+      const str = rawLatest.toLowerCase();
       const now = Date.now();
 
-      if (!str || str.includes('baru saja') || str.includes('just now')) {
+      // 2. Format absolut pada latestTime (contoh: "29 Nov 2026, 10.00 WIB" atau ISO)
+      const parsedLatestAbs = parseIndonesianDateTimeMs(rawLatest);
+      if (parsedLatestAbs !== null) {
+        return parsedLatestAbs;
+      }
+
+      // 3. Format relatif pada latestTime (data seed / label relatif)
+      if (str.includes('baru saja') || str.includes('just now')) {
         return now;
       }
 
-      // Format relatif: "X menit yang lalu" / "X mnt lalu"
+      const sMatch = str.match(/(\d+)\s*(?:detik|dtk)\s*(?:yang\s*)?lalu/);
+      if (sMatch) {
+        return now - parseInt(sMatch[1], 10) * 1000;
+      }
+
       const mMatch = str.match(/(\d+)\s*(?:menit|mnt|m)\s*(?:yang\s*)?lalu/);
       if (mMatch) {
         return now - parseInt(mMatch[1], 10) * 60 * 1000;
       }
 
-      // Format relatif: "X jam yang lalu" / "X j lalu"
       const hMatch = str.match(/(\d+)\s*(?:jam|j)\s*(?:yang\s*)?lalu/);
       if (hMatch) {
         return now - parseInt(hMatch[1], 10) * 3600 * 1000;
       }
 
-      // Format relatif: "X hari yang lalu" / "X d lalu"
       const dMatch = str.match(/(\d+)\s*(?:hari|d)\s*(?:yang\s*)?lalu/);
       if (dMatch) {
         return now - parseInt(dMatch[1], 10) * 86400 * 1000;
       }
 
-      // Format tanggal ISO atau database createdAt
+      // 4. Fallback: scannedAt berformat Indonesia pada riwayat scan
+      if (Array.isArray(item.scanHistory) && item.scanHistory.length > 0) {
+        let latestHistMs = 0;
+        for (const h of item.scanHistory) {
+          const ms = parseIndonesianDateTimeMs(h?.scannedAt);
+          if (ms !== null && ms > latestHistMs) {
+            latestHistMs = ms;
+          }
+        }
+        if (latestHistMs > 0) return latestHistMs;
+      }
+
+      // 5. Fallback terakhir: createdAt atau Date native
       if (item.createdAt) {
         const cd = new Date(item.createdAt).getTime();
         if (!isNaN(cd)) return cd;
       }
-      const dt = new Date(str).getTime();
-      if (!isNaN(dt)) return dt;
+      if (rawLatest) {
+        const dt = new Date(rawLatest).getTime();
+        if (!isNaN(dt)) return dt;
+      }
 
       return 0;
     };
 
-    // Helper cerdas format tanggal dan jam scan terbaru (wajib tanggal dan jam)
+    // Helper cerdas format tanggal dan jam scan terbaru (wajib tanggal dan jam WIB + waktu relatif yang bersih)
     const getScanDateTimeDisplay = (item: any) => {
       const score = parseScanTimeScore(item);
       const d = new Date(score > 0 ? score : Date.now());
 
       const dateStr = d.toLocaleDateString('id-ID', {
+        timeZone: 'Asia/Jakarta',
         day: '2-digit',
         month: 'short',
-        year: 'numeric'
+        year: 'numeric',
       });
 
-      const hours = String(d.getHours()).padStart(2, '0');
-      const minutes = String(d.getMinutes()).padStart(2, '0');
-      const timeStr = `${hours}:${minutes} WIB`;
+      const formattedTime = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Jakarta',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(d);
+      const timeStr = `${formattedTime} WIB`;
 
       const rawTime = String(item.latestTime || '').trim();
-      let relativeStr = rawTime;
-      if (!rawTime || rawTime.includes('-') || rawTime.includes('/')) {
-        const diffMins = Math.max(1, Math.floor((Date.now() - d.getTime()) / 60000));
-        if (diffMins < 60) relativeStr = `${diffMins} menit yang lalu`;
-        else if (diffMins < 1440) relativeStr = `${Math.floor(diffMins / 60)} jam yang lalu`;
-        else relativeStr = `${Math.floor(diffMins / 1440)} hari yang lalu`;
+      let relativeStr: string;
+      if (rawTime && isRelativeTimeLabel(rawTime)) {
+        relativeStr = rawTime;
+      } else {
+        const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
+        if (diffSec < 60) {
+          relativeStr = 'Baru saja';
+        } else if (diffSec < 3600) {
+          relativeStr = `${Math.floor(diffSec / 60)} menit yang lalu`;
+        } else if (diffSec < 86400) {
+          relativeStr = `${Math.floor(diffSec / 3600)} jam yang lalu`;
+        } else {
+          relativeStr = `${Math.floor(diffSec / 86400)} hari yang lalu`;
+        }
       }
 
-      return { dateStr, timeStr, relativeStr };
+      return { dateStr, timeStr, relativeStr, timestampMs: d.getTime() };
     };
 
     const sortedPoints = [...filteredPoints].sort((a, b) => {

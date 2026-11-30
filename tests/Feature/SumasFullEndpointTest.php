@@ -494,4 +494,140 @@ class SumasFullEndpointTest extends TestCase
         $afterSum = (int) DB::table('scan_activities')->where('rangeType', '12m')->sum('scans');
         $this->assertGreaterThan($beforeSum, $afterSum, 'scan_activities table must reflect newly recorded scan dynamically');
     }
+
+    public function test_unregistered_or_random_pin_is_never_recorded_in_scan_points(): void
+    {
+        $beforePoints = DB::table('scan_points')->count();
+        $beforeNotifs = DB::table('notifications')->count();
+
+        // 1. Random PIN sent to /api/scans/record must be rejected (404) and NOT saved
+        $this->postJson('/api/scans/record', [
+            'pin' => 'RANDOM999XYZ',
+            'gpsGranted' => false,
+        ])->assertStatus(404)->assertJson([
+            'success' => false,
+            'recorded' => false,
+        ]);
+
+        // 2. Random tagNumber sent to /api/scans/record must be rejected (404) and NOT saved
+        $this->postJson('/api/scans/record', [
+            'tagNumber' => 'FAKE-TAG-999999',
+            'pin' => 'FAKEPIN1',
+            'gpsGranted' => false,
+        ])->assertStatus(404)->assertJson([
+            'success' => false,
+            'recorded' => false,
+        ]);
+
+        // 3. Registered tag paired with a wrong/random PIN must be rejected on both GET /q and POST /api/scans/record
+        $sampleTag = DB::table('tags')->first();
+        $this->assertNotNull($sampleTag);
+
+        $this->get('/q/' . rawurlencode($sampleTag->tagNumber) . '?pin=WRONGRND')
+            ->assertStatus(404)
+            ->assertSee('Tag Tidak Terdaftar');
+
+        $this->postJson('/api/scans/record', [
+            'tagNumber' => $sampleTag->tagNumber,
+            'pin' => 'WRONGRND',
+            'gpsGranted' => false,
+        ])->assertStatus(404)->assertJson([
+            'success' => false,
+            'recorded' => false,
+        ]);
+
+        $this->assertSame($beforePoints, DB::table('scan_points')->count(), 'Unregistered/random PIN must not insert rows into scan_points');
+        $this->assertSame($beforeNotifs, DB::table('notifications')->count(), 'Unregistered/random PIN must not create notifications');
+    }
+
+    public function test_distinct_qr_scans_in_flexible_mode_record_separate_rows_with_iso_timestamps(): void
+    {
+        $batch = DB::table('batches')->first();
+        $this->assertNotNull($batch);
+
+        // Put batch in flexible mode (enableGps = 0)
+        DB::table('batches')->where('id', $batch->id)->update(['enableGps' => 0]);
+
+        $tags = DB::table('tags')
+            ->where('batchId', $batch->id)
+            ->whereNotIn('tagNumber', DB::table('scan_points')->pluck('latestTagId')->filter()->all())
+            ->limit(2)
+            ->get();
+        $this->assertCount(2, $tags);
+
+        // Scan QR #1
+        $this->get('/q/' . rawurlencode($tags[0]->tagNumber))
+            ->assertStatus(302);
+
+        // Scan QR #2 (different tag & PIN)
+        $this->get('/q/' . rawurlencode($tags[1]->tagNumber))
+            ->assertStatus(302);
+
+        $row1 = DB::table('scan_points')->where('latestTagId', $tags[0]->tagNumber)->first();
+        $row2 = DB::table('scan_points')->where('latestTagId', $tags[1]->tagNumber)->first();
+
+        $this->assertNotNull($row1);
+        $this->assertNotNull($row2);
+        $this->assertNotSame($row1->id, $row2->id);
+        $this->assertSame(1, (int) $row1->totalScans);
+        $this->assertSame(1, (int) $row2->totalScans);
+        $this->assertSame('valid', $row1->status);
+        $this->assertSame('valid', $row2->status);
+        $this->assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/', (string) $row1->createdAt);
+        $this->assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/', (string) $row2->createdAt);
+
+        $hist1 = json_decode((string) $row1->scanHistory, true);
+        $hist2 = json_decode((string) $row2->scanHistory, true);
+        $this->assertNotEmpty($hist1[0]['scannedAtIso'] ?? null);
+        $this->assertNotEmpty($hist2[0]['scannedAtIso'] ?? null);
+    }
+
+    public function test_today_scans_resets_across_wib_calendar_days_for_same_tag(): void
+    {
+        $settings = \App\Services\SecurityPolicyService::defaultSystemSettings();
+        $yesterdayIso = '2026-11-28T03:00:00Z'; // 2026-11-28 10:00 WIB
+        $todayMorningMs = strtotime('2026-11-29T03:00:00Z') * 1000; // 2026-11-29 10:00 WIB
+        $todayLaterMs = strtotime('2026-11-29T04:00:00Z') * 1000;   // 2026-11-29 11:00 WIB
+
+        $yesterdayHistory = [[
+            'scanNumber' => 1,
+            'scannedAt' => '28 Nov 2026, 10.00 WIB',
+            'scannedAtIso' => $yesterdayIso,
+            'city' => 'Jakarta',
+            'province' => 'DKI Jakarta',
+            'lat' => -6.2088,
+            'lng' => 106.8456,
+            'ipAddress' => '180.252.10.1',
+            'device' => 'iPhone (iOS)',
+            'status' => 'valid',
+        ]];
+
+        // Re-scan on a NEW calendar day (WIB): totalScans = 2, todayScans resets to 1
+        $evalNewDay = \App\Services\SecurityPolicyService::evaluateScanAgainstPolicy([
+            'settings' => $settings,
+            'nowMs' => $todayMorningMs,
+            'existingTotalScans' => 1,
+            'existingTodayScans' => 1,
+            'existingHistory' => $yesterdayHistory,
+            'gpsGranted' => false,
+            'ipAddress' => '180.252.10.1',
+            'userAgent' => 'Mozilla/5.0 (iPhone)',
+        ]);
+        $this->assertSame(2, $evalNewDay['newTotalScans']);
+        $this->assertSame(1, $evalNewDay['newTodayScans']);
+
+        // Re-scan 1 hour later on the SAME calendar day (WIB): totalScans = 3, todayScans = 2
+        $evalSameDay = \App\Services\SecurityPolicyService::evaluateScanAgainstPolicy([
+            'settings' => $settings,
+            'nowMs' => $todayLaterMs,
+            'existingTotalScans' => $evalNewDay['newTotalScans'],
+            'existingTodayScans' => $evalNewDay['newTodayScans'],
+            'existingHistory' => array_merge([$evalNewDay['historyEntry']], $yesterdayHistory),
+            'gpsGranted' => false,
+            'ipAddress' => '180.252.10.1',
+            'userAgent' => 'Mozilla/5.0 (iPhone)',
+        ]);
+        $this->assertSame(3, $evalSameDay['newTotalScans']);
+        $this->assertSame(2, $evalSameDay['newTodayScans']);
+    }
 }

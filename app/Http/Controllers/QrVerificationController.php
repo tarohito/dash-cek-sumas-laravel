@@ -13,10 +13,13 @@ class QrVerificationController extends Controller
 {
     public function show(Request $request, string $tagNumber): Response
     {
-        $decodedTag = urldecode($tagNumber);
-        $tag = DB::table('tags')->where('tagNumber', $decodedTag)->first();
+        $decodedTag = trim(urldecode($tagNumber));
+        $tag = $decodedTag !== '' ? DB::table('tags')->where('tagNumber', $decodedTag)->first() : null;
+        $batch = $tag ? DB::table('batches')->where('id', $tag->batchId)->first() : null;
+        $providedPin = trim((string) $request->query('pin', ''));
+        $pinMismatch = $tag && $providedPin !== '' && strcasecmp(trim((string) ($tag->pin ?? '')), $providedPin) !== 0;
 
-        if (!$tag) {
+        if (!$tag || !$batch || $pinMismatch) {
             $safeTag = SecurityHardeningService::escapeHtml($decodedTag);
             $html = <<<HTML
 <!DOCTYPE html>
@@ -36,7 +39,7 @@ class QrVerificationController extends Controller
   <body>
     <div class="card">
       <h2>Tag Tidak Terdaftar</h2>
-      <p>Nomor tag fisik berikut tidak terdata pada sistem verifikasi keamanan:</p>
+      <p>Nomor tag fisik atau PIN berikut tidak terdata pada sistem verifikasi keamanan:</p>
       <div class="badge">{$safeTag}</div>
     </div>
   </body>
@@ -45,8 +48,7 @@ HTML;
             return response($html, 404)->header('Content-Type', 'text/html; charset=utf-8');
         }
 
-        $batch = DB::table('batches')->where('id', $tag->batchId)->first();
-        $rawTarget = ($batch && !empty(trim((string) $batch->redirectUrl))) ? trim((string) $batch->redirectUrl) : 'https://cek.sumas.id/';
+        $rawTarget = !empty(trim((string) $batch->redirectUrl)) ? trim((string) $batch->redirectUrl) : 'https://cek.sumas.id/';
         $targetUrl = preg_match('/^https?:\/\//i', $rawTarget) ? $rawTarget : 'https://cek.sumas.id/';
         $settings = SecurityPolicyService::loadActiveSettings();
 
@@ -83,6 +85,8 @@ HTML;
             'existingTotalScans' => $existingRow ? (int) ($existingRow->totalScans ?? 0) : 0,
             'existingTodayScans' => $existingRow ? (int) ($existingRow->todayScans ?? 0) : 0,
             'existingStatus' => $existingRow->status ?? null,
+            'existingLatestTime' => $existingRow->latestTime ?? null,
+            'existingCreatedAt' => $existingRow->createdAt ?? null,
             'existingHistory' => $existingHistory,
             'gpsGranted' => false,
             'geoIp' => $geoIp,
@@ -114,7 +118,7 @@ HTML;
                 ]);
             } else {
                 DB::table('scan_points')->insert([
-                    'id' => 'scan-' . (int) round(microtime(true) * 1000),
+                    'id' => 'scan-' . (int) round(microtime(true) * 1000) . '-' . bin2hex(random_bytes(2)),
                     'city' => $evaluation['city'],
                     'province' => $evaluation['province'],
                     'venue' => $evaluation['venue'],
@@ -133,7 +137,7 @@ HTML;
                     'anomalyReason' => $evaluation['anomalyReasonText'],
                     'deviceInfo' => $evaluation['historyEntry']['device'],
                     'scanHistory' => json_encode($updatedHistory),
-                    'createdAt' => gmdate('Y-m-d'),
+                    'createdAt' => gmdate('Y-m-d\TH:i:s\Z'),
                 ]);
             }
             SecurityPolicyService::syncScanActivitiesTable();
