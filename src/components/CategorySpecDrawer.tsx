@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { X, Trash2, Plus } from 'lucide-react';
 import { CustomSelect } from './CustomSelect';
 import { CustomCheckbox } from './CustomCheckbox';
+import { ModalButton, ModalCloseButton } from './AppModal';
 import { apiFetch } from '../utils/authSession';
 
 export interface CategorySpecField {
@@ -273,19 +274,24 @@ export const CategorySpecDrawer: React.FC<CategorySpecDrawerProps> = ({
 
   return createPortal(
     <div
-      className={`fixed inset-0 z-[10010] bg-slate-900/60 backdrop-blur-xs flex justify-end transition-opacity duration-300 ease-out ${
+      className={`fixed inset-0 z-[10010] bg-slate-900/60 dark:bg-black/80 backdrop-blur-xs flex justify-end transition-opacity duration-300 ease-out ${
         isVisible ? 'opacity-100' : 'opacity-0'
       }`}
       onClick={() => !isSaving && handleClose()}
     >
       <div
-        className={`bg-white dark:bg-zinc-900 w-full max-w-lg h-[100dvh] border-l border-slate-200 dark:border-zinc-800 shadow-2xl flex flex-col overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`relative bg-white dark:bg-zinc-900 w-full max-w-lg h-[100dvh] border-l border-slate-200 dark:border-zinc-800 shadow-2xl flex flex-col overflow-hidden transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
           isVisible ? 'translate-x-0' : 'translate-x-full'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
+        <ModalCloseButton
+          disabled={isSaving}
+          onClick={handleClose}
+          ariaLabel="Tutup panel spesifikasi"
+        />
         {/* HEADER */}
-        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-3 bg-slate-50/50 dark:bg-zinc-800/30 shrink-0">
+        <div className="px-4 sm:px-5 pr-12 py-3.5 sm:py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-3 bg-slate-50/50 dark:bg-zinc-800/30 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <h2 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug shrink-0">
               Form Spesifikasi
@@ -294,14 +300,6 @@ export const CategorySpecDrawer: React.FC<CategorySpecDrawerProps> = ({
               {currentTargetCategory.name}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={handleClose}
-            aria-label="Tutup panel spesifikasi"
-            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-500 dark:text-zinc-400 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-          >
-            <X size={15} />
-          </button>
         </div>
 
         {/* SELECTOR TINGKAT KATEGORI (JIKA MULTI-LEVEL) */}
@@ -433,21 +431,16 @@ export const CategorySpecDrawer: React.FC<CategorySpecDrawerProps> = ({
 
         {/* FOOTER */}
         <div className="p-3.5 sm:p-4 border-t border-slate-100 dark:border-zinc-800 grid grid-cols-2 sm:flex items-center justify-end gap-2.5 bg-slate-50/50 dark:bg-zinc-800/30 shrink-0">
-          <button
-            type="button"
-            onClick={handleClose}
-            className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-          >
+          <ModalButton variant="secondary" disabled={isSaving} onClick={handleClose}>
             Batal
-          </button>
-          <button
-            type="button"
-            disabled={isSaving}
+          </ModalButton>
+          <ModalButton
+            variant="primary"
+            isLoading={isSaving}
             onClick={handleSave}
-            className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-semibold text-white inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
           >
             {isSaving ? 'Menyimpan...' : 'Simpan Spesifikasi'}
-          </button>
+          </ModalButton>
         </div>
       </div>
     </div>,

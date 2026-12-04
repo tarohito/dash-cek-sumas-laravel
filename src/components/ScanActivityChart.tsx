@@ -10,6 +10,8 @@ import {
 } from 'recharts';
 import { TrendingUp, CheckCircle2 } from 'lucide-react';
 import { apiFetch } from '../utils/authSession';
+import { ScanDateRangePicker, type ScanDateRange } from './ScanDateRangePicker';
+import { formatIsoDateShortId } from '../utils/warranty';
 
 interface DataPoint {
   label: string;
@@ -64,7 +66,8 @@ interface ScanActivityChartProps {
 }
 
 export const ScanActivityChart: React.FC<ScanActivityChartProps> = ({ brandFilter }) => {
-  const [timeRange, setTimeRange] = useState<'7d' | '30d' | '12m'>('7d');
+  const [timeRange, setTimeRange] = useState<'7d' | '30d' | '12m' | 'custom'>('7d');
+  const [customRange, setCustomRange] = useState<ScanDateRange | null>(null);
   const [currentData, setCurrentData] = useState<DataPoint[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
@@ -72,7 +75,14 @@ export const ScanActivityChart: React.FC<ScanActivityChartProps> = ({ brandFilte
   useEffect(() => {
     let isMounted = true;
     setIsLoading(true);
-    const params = new URLSearchParams({ range: timeRange });
+    const params = new URLSearchParams();
+    if (timeRange === 'custom' && customRange) {
+      params.set('range', 'custom');
+      params.set('startDate', customRange.startDate);
+      params.set('endDate', customRange.endDate);
+    } else {
+      params.set('range', timeRange === 'custom' ? '7d' : timeRange);
+    }
     if (brandFilter && brandFilter.trim()) {
       params.set('brand', brandFilter.trim());
     }
@@ -94,7 +104,14 @@ export const ScanActivityChart: React.FC<ScanActivityChartProps> = ({ brandFilte
     return () => {
       isMounted = false;
     };
-  }, [timeRange, brandFilter]);
+  }, [timeRange, customRange, brandFilter]);
+
+  const subtitleText =
+    timeRange === 'custom' && customRange
+      ? customRange.startDate === customRange.endDate
+        ? `Aktivitas scan per jam pada ${formatIsoDateShortId(customRange.startDate)} (WIB)`
+        : `Periode terpilih: ${formatIsoDateShortId(customRange.startDate)} – ${formatIsoDateShortId(customRange.endDate)}`
+      : 'Statistik verifikasi tag & scan QR produk konsumen di lapangan';
 
   return (
     <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700/80 rounded-2xl p-5 sm:p-6 lg:p-7 space-y-4">
@@ -109,17 +126,18 @@ export const ScanActivityChart: React.FC<ScanActivityChartProps> = ({ brandFilte
               Aktivitas & Tren Scan
             </h3>
             <p className="text-xs text-slate-400 dark:text-zinc-500 mt-0.5">
-              Statistik verifikasi tag & scan QR produk konsumen di lapangan
+              {subtitleText}
             </p>
           </div>
         </div>
 
-        {/* Time Range Selector (7 Hari, 30 Hari, 12 Bulan) */}
+        {/* Time Range Selector (7 Hari, 30 Hari, 12 Bulan, Custom Tanggal/Rentang) */}
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <div className="flex items-center p-1 bg-slate-100 dark:bg-zinc-800 rounded-full text-xs font-semibold">
             <button
+              type="button"
               onClick={() => setTimeRange('7d')}
-              className={`px-3.5 py-1.5 rounded-full transition-all cursor-pointer ${
+              className={`px-3 sm:px-3.5 py-1.5 rounded-full transition-all cursor-pointer ${
                 timeRange === '7d' 
                   ? 'bg-white dark:bg-zinc-700 text-[#c28e62] dark:text-zinc-100 font-bold' 
                   : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200'
@@ -128,8 +146,9 @@ export const ScanActivityChart: React.FC<ScanActivityChartProps> = ({ brandFilte
               7 Hari
             </button>
             <button
+              type="button"
               onClick={() => setTimeRange('30d')}
-              className={`px-3.5 py-1.5 rounded-full transition-all cursor-pointer ${
+              className={`px-3 sm:px-3.5 py-1.5 rounded-full transition-all cursor-pointer ${
                 timeRange === '30d' 
                   ? 'bg-white dark:bg-zinc-700 text-[#c28e62] dark:text-zinc-100 font-bold' 
                   : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200'
@@ -138,8 +157,9 @@ export const ScanActivityChart: React.FC<ScanActivityChartProps> = ({ brandFilte
               30 Hari
             </button>
             <button
+              type="button"
               onClick={() => setTimeRange('12m')}
-              className={`px-3.5 py-1.5 rounded-full transition-all cursor-pointer ${
+              className={`px-3 sm:px-3.5 py-1.5 rounded-full transition-all cursor-pointer ${
                 timeRange === '12m' 
                   ? 'bg-white dark:bg-zinc-700 text-[#c28e62] dark:text-zinc-100 font-bold' 
                   : 'text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200'
@@ -148,6 +168,19 @@ export const ScanActivityChart: React.FC<ScanActivityChartProps> = ({ brandFilte
               12 Bulan
             </button>
           </div>
+
+          <ScanDateRangePicker
+            active={timeRange === 'custom'}
+            value={customRange}
+            onSelectRange={(nextRange) => {
+              setCustomRange(nextRange);
+              setTimeRange('custom');
+            }}
+            onClear={() => {
+              setCustomRange(null);
+              setTimeRange('7d');
+            }}
+          />
         </div>
       </div>
 
@@ -171,6 +204,7 @@ export const ScanActivityChart: React.FC<ScanActivityChartProps> = ({ brandFilte
               dataKey="label" 
               tickLine={false} 
               axisLine={false} 
+              minTickGap={22}
               tick={{ fontSize: 11, fill: '#94a3b8' }} 
               dy={6}
             />

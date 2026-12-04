@@ -336,7 +336,7 @@ class TagLayoutController extends Controller
         $actorLabel = $this->actorLabel($request);
         try {
             DB::table('audit_logs')->insert([
-                'id' => ((int) round(microtime(true) * 1000)) + random_int(0, 999),
+                'id' => RbacService::nextAuditLogId(),
                 'batchId' => 'TAG-LAYOUT',
                 'timestamp' => $nowStr,
                 'user' => $authUser['name'] ?? 'Super Admin',

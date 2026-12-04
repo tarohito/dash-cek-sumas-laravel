@@ -80,6 +80,19 @@ import { CustomTooltipProvider } from './components/CustomTooltip';
 import { CategoryManager } from './components/CategoryManager';
 import { CreateSkuPage } from './components/CreateSkuPage';
 import { SettingsManager } from './components/SettingsManager';
+import { EditableAttributeSelect, type EditableAttributeMeta } from './components/EditableAttributeSelect';
+import { WarrantyAttributeSelect, type WarrantyAttributeMeta } from './components/WarrantyAttributeSelect';
+import { WarrantyCalendarPicker } from './components/WarrantyCalendarPicker';
+import {
+  calculateWarrantyEndDate,
+  evaluateWarrantyStatus,
+  formatDurationBadge,
+  formatIsoDateShortId,
+  getTodayWibIso,
+  normalizeWarrantyAttribute,
+  type WarrantyAttributeOption,
+  type WarrantyDurationUnit,
+} from './utils/warranty';
 import { TrashManager, type TrashCachePayload, type TrashEntityType } from './components/TrashManager';
 import { LoginPage } from './components/LoginPage';
 import { SplashScreen } from './components/SplashScreen';
@@ -121,6 +134,17 @@ import {
 import { generateCustomStickersPdf, generateTagsCsv, saveFileWithNativePicker } from './utils/pdfGenerator';
 import { TagLayoutStudioModal } from './components/TagLayoutStudioModal';
 import { TagStickerPreview } from './components/TagStickerPreview';
+import {
+  AppModal,
+  MODAL_INPUT_CLASS,
+  MODAL_LABEL_CLASS,
+  MODAL_TEXTAREA_CLASS,
+  ModalButton,
+  ModalCloseButton,
+  ModalSummaryBanner,
+} from './components/AppModal';
+import { TagActionModal } from './components/TagActionModal';
+import { TagGridTile } from './components/TagGridTile';
 import {
   computeSheetGrid,
   getBuiltInTemplates,
@@ -921,6 +945,22 @@ export default function App() {
       });
       return parseApiResponse(res, 'Gagal membatalkan alokasi');
     },
+    async deleteBatchTags(batchId: string, payload: { tagIds: string[]; reason?: string; allowAllocatedRelease?: boolean }) {
+      const res = await apiFetch(`/api/batches/${encodeURIComponent(batchId)}/tags/delete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return parseApiResponse(res, 'Gagal menghapus PIN terpilih');
+    },
+    async deallocateBatchTags(batchId: string, payload: { tagIds: string[]; reason?: string }) {
+      const res = await apiFetch(`/api/batches/${encodeURIComponent(batchId)}/tags/deallocate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return parseApiResponse(res, 'Gagal melepas alokasi PIN terpilih');
+    },
     async updateProject(batchId: string, payload: any) {
       const res = await apiFetch(`/api/batches/${batchId}/projects`, {
         method: 'PUT',
@@ -928,6 +968,18 @@ export default function App() {
         body: JSON.stringify(payload),
       });
       return parseApiResponse(res, 'Gagal memperbarui data proyek');
+    },
+    async getProjectAttributes() {
+      const res = await apiFetch('/api/project-attributes');
+      return parseApiResponse(res, 'Gagal memuat daftar atribut proyek');
+    },
+    async updateProjectAttributes(payload: { materialSpecs?: string[]; warranties?: WarrantyAttributeOption[] }) {
+      const res = await apiFetch('/api/project-attributes', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      return parseApiResponse(res, 'Gagal memperbarui daftar atribut proyek');
     },
     async getAuditLogs() {
       const res = await apiFetch('/api/audit-logs');
@@ -1183,6 +1235,10 @@ export default function App() {
   // State master kategori produk dari database SQLite (untuk resolusi hirarki 3 layer)
   const [categories, setCategories] = useState<{ id: string; name: string; level: number; parentId?: string | null; specSchema?: string | null }[]>([]);
 
+  const [materialSpecOptions, setMaterialSpecOptions] = useState<string[]>([]);
+  const [warrantyOptions, setWarrantyOptions] = useState<WarrantyAttributeOption[]>([]);
+  const [isSavingProjectAttributes, setIsSavingProjectAttributes] = useState(false);
+
   // Helper resolusi teks kategori 3 layer (misal: "SUMAS Architectural & Partisi > Partisi Cubicle Toilet > Phenolic Board 12mm Standard")
   const resolveCategoryHierarchy = (categoryStr: string, categoriesList?: { id: string; name: string; level: number; parentId?: string | null }[]) => {
     if (!categoryStr) return null;
@@ -1228,14 +1284,15 @@ export default function App() {
   const handleManualSync = async () => {
     setIsSyncing(true);
     try {
-      const [dbBatches, dbLogs, dbBrands, dbUsers, dbProducts, dbCategories, dbStats] = await Promise.all([
+      const [dbBatches, dbLogs, dbBrands, dbUsers, dbProducts, dbCategories, dbStats, dbProjAttrs] = await Promise.all([
         api.getBatches(), 
         api.getAuditLogs(),
         api.getBrands(),
         api.getUsers(),
         api.getProducts(),
         api.getCategories(),
-        api.getDashboardStats()
+        api.getDashboardStats(),
+        api.getProjectAttributes().catch(() => null)
       ]);
       if (Array.isArray(dbBatches)) setBatches(dbBatches);
       if (Array.isArray(dbLogs)) setAuditLogs(dbLogs);
@@ -1244,6 +1301,14 @@ export default function App() {
       if (Array.isArray(dbProducts)) setProducts(dbProducts);
       if (Array.isArray(dbCategories)) setCategories(dbCategories);
       if (dbStats) setDashboardStats(dbStats);
+      if (Array.isArray(dbProjAttrs?.materialSpecs)) setMaterialSpecOptions(dbProjAttrs.materialSpecs);
+      if (Array.isArray(dbProjAttrs?.warranties)) {
+        setWarrantyOptions(
+          dbProjAttrs.warranties
+            .map((w: unknown) => normalizeWarrantyAttribute(w))
+            .filter((w: WarrantyAttributeOption | null): w is WarrantyAttributeOption => w !== null)
+        );
+      }
       setLastSyncTime(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       setDbStatus('connected');
     } catch (err) {
@@ -1375,9 +1440,10 @@ export default function App() {
       api.getUsers().catch(() => null),
       api.getProducts().catch(() => null),
       api.getCategories().catch(() => null),
-      api.getDashboardStats().catch(() => null)
+      api.getDashboardStats().catch(() => null),
+      api.getProjectAttributes().catch(() => null)
     ])
-      .then(([dbBatches, dbLogs, dbBrands, dbUsers, dbProducts, dbCategories, dbStats]) => {
+      .then(([dbBatches, dbLogs, dbBrands, dbUsers, dbProducts, dbCategories, dbStats, dbProjAttrs]) => {
         if (!isMounted) return;
         if (Array.isArray(dbBatches)) setBatches(dbBatches);
         if (Array.isArray(dbLogs)) setAuditLogs(dbLogs);
@@ -1386,6 +1452,14 @@ export default function App() {
         if (Array.isArray(dbProducts)) setProducts(dbProducts);
         if (Array.isArray(dbCategories)) setCategories(dbCategories);
         if (dbStats) setDashboardStats(dbStats);
+        if (Array.isArray(dbProjAttrs?.materialSpecs)) setMaterialSpecOptions(dbProjAttrs.materialSpecs);
+        if (Array.isArray(dbProjAttrs?.warranties)) {
+          setWarrantyOptions(
+            dbProjAttrs.warranties
+              .map((w: unknown) => normalizeWarrantyAttribute(w))
+              .filter((w: WarrantyAttributeOption | null): w is WarrantyAttributeOption => w !== null)
+          );
+        }
         setDbStatus('connected');
         setLastSyncTime(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       })
@@ -2292,6 +2366,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('tags'); 
   const [currentTags, setCurrentTags] = useState<any[]>([]); 
   const [tagSearch, setTagSearch] = useState(''); 
+  const [projectTabSearch, setProjectTabSearch] = useState('');
+  const [historyTabSearch, setHistoryTabSearch] = useState('');
   const [tagProjectFilter, setTagProjectFilter] = useState<string>('all');
   const [tagsPage, setTagsPage] = useState(1);
   const [tagsTotalPages, setTagsTotalPages] = useState(1);
@@ -2478,14 +2554,38 @@ export default function App() {
   };
 
   const [selectedTagsToAllocate, setSelectedTagsToAllocate] = useState<string[]>([]);
+  const [selectedTagKind, setSelectedTagKind] = useState<'available' | 'allocated' | null>(null);
+  const [selectedTagMetaMap, setSelectedTagMetaMap] = useState<
+    Record<string, { id: string; pin: string; tagNumber: string; status: string; project?: string | null }>
+  >({});
+
+  const [tagActionModal, setTagActionModal] = useState<{
+    mode: 'delete_available' | 'deallocate' | 'delete_allocated';
+    tags: Array<{ id: string; pin: string; tagNumber: string; project?: string | null }>;
+  } | null>(null);
+  const [deleteTagsReason, setDeleteTagsReason] = useState('');
+  const [isDeletingTags, setIsDeletingTags] = useState(false);
   
   // STATE UNTUK MODAL ALOKASI BARU
   const [isAllocateModalOpen, setIsAllocateModalOpen] = useState(false);
-  const [allocationForm, setAllocationForm] = useState({
+  const [allocationForm, setAllocationForm] = useState<{
+    project: string;
+    codeType: string;
+    specs: string;
+    warranty: string;
+    warrantyStartDate: string;
+    warrantyDurationValue: number;
+    warrantyDurationUnit: WarrantyDurationUnit;
+    prodCode: string;
+    note: string;
+  }>({
     project: '',
     codeType: '',
     specs: '',
     warranty: '',
+    warrantyStartDate: '',
+    warrantyDurationValue: 0,
+    warrantyDurationUnit: 'none',
     prodCode: '',
     note: ''
   });
@@ -2500,12 +2600,27 @@ export default function App() {
     reason: ''
   });
 
-  const [editProjectForm, setEditProjectForm] = useState({
+  const [editProjectForm, setEditProjectForm] = useState<{
+    oldProjectName: string;
+    name: string;
+    specs: string;
+    codeType: string;
+    warranty: string;
+    warrantyStartDate: string;
+    warrantyDurationValue: number;
+    warrantyDurationUnit: WarrantyDurationUnit;
+    prodCode: string;
+    note: string;
+    reason: string;
+  }>({
     oldProjectName: '',
     name: '',
     specs: '',
     codeType: '',
     warranty: '',
+    warrantyStartDate: '',
+    warrantyDurationValue: 0,
+    warrantyDurationUnit: 'none',
     prodCode: '',
     note: '',
     reason: ''
@@ -2602,6 +2717,13 @@ export default function App() {
         if (isEditProjectModalOpen) {
           setIsEditProjectModalOpen(false);
           setProjectToEdit(null);
+          return;
+        }
+        if (tagActionModal) {
+          if (!isDeletingTags) {
+            setTagActionModal(null);
+            setDeleteTagsReason('');
+          }
           return;
         }
         if (isDetailModalOpen) {
@@ -3991,11 +4113,398 @@ export default function App() {
     }
   };
 
-  const toggleTagSelection = (tagId: string) => {
-    if (!isB2BBatch(activeBatch)) return;
-    setSelectedTagsToAllocate(prev =>
-      prev.includes(tagId) ? prev.filter(id => id !== tagId) : [...prev, tagId]
+  const getTagTilePinTextClass = (pin?: string, hasSideControl = false) => {
+    const len = (pin || '').length;
+    if (hasSideControl) {
+      if (len >= 10) return 'text-xs';
+      if (len >= 9) return 'text-xs sm:text-[13px]';
+      return 'text-sm sm:text-[15px]';
+    }
+    if (len >= 11) return 'text-xs sm:text-[13px]';
+    if (len >= 9) return 'text-[13px] sm:text-sm';
+    return 'text-[15px] sm:text-base';
+  };
+
+  const getTagTileIdTextClass = (tagNumber?: string) =>
+    (tagNumber || '').length >= 12 ? 'text-[10.5px] sm:text-[11px]' : 'text-[11px] sm:text-xs';
+
+  const renderDetailTabSearchBar = ({
+    value,
+    onChange,
+    onClear,
+    placeholder,
+    showReset,
+    onReset,
+  }: {
+    value: string;
+    onChange: (next: string) => void;
+    onClear: () => void;
+    placeholder: string;
+    showReset?: boolean;
+    onReset?: () => void;
+  }) => {
+    const canReset = showReset ?? Boolean(value);
+    const handleReset = onReset ?? onClear;
+    return (
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 flex-shrink-0">
+        <div className="relative flex-1">
+          <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
+          <input
+            type="text"
+            placeholder={placeholder}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            className="w-full pl-10 pr-9 py-2 bg-slate-50 dark:bg-zinc-800 border border-slate-300 dark:border-zinc-600 rounded-full text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-[#c28e62]/20 focus:border-[#c28e62] dark:focus:border-[#c28e62] transition-all"
+          />
+          {value && (
+            <button
+              type="button"
+              onClick={onClear}
+              aria-label="Hapus kata kunci pencarian"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 cursor-pointer"
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+        {canReset && (
+          <button
+            type="button"
+            onClick={handleReset}
+            className="text-xs text-[#c28e62] hover:underline font-semibold cursor-pointer whitespace-nowrap self-center"
+          >
+            Reset Filter
+          </button>
+        )}
+      </div>
     );
+  };
+
+  type AuditTone = 'delete' | 'release' | 'allocate' | 'restore' | 'suspend' | 'activate' | 'url' | 'update';
+
+  const getAuditLogPresentation = (log: any): {
+    tone: AuditTone;
+    badgeLabel: string;
+    badgeClass: string;
+    headline: string;
+    note: string | null;
+  } => {
+    const rawReason = String(log?.reason || '').trim();
+    const changes = Array.isArray(log?.changes) ? log.changes : [];
+    const lowerReason = rawReason.toLowerCase();
+    const firstField = String(changes[0]?.field || '').toLowerCase();
+    const firstNew = String(changes[0]?.new ?? changes[0]?.newValue ?? '').toLowerCase();
+    const firstOld = String(changes[0]?.old ?? changes[0]?.oldValue ?? '').toLowerCase();
+
+    const badgeStyles: Record<AuditTone, string> = {
+      delete: 'bg-rose-500/10 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400',
+      release: 'bg-amber-500/10 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400',
+      allocate: 'bg-emerald-500/10 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+      restore: 'bg-emerald-500/10 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+      suspend: 'bg-amber-500/10 dark:bg-amber-500/15 text-amber-700 dark:text-amber-400',
+      activate: 'bg-emerald-500/10 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+      url: 'bg-sky-500/10 dark:bg-sky-500/15 text-sky-700 dark:text-sky-400',
+      update: 'bg-slate-200/70 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300',
+    };
+
+    const splitActionAndReason = (text: string): { prefix: string; note: string | null } => {
+      const colonIdx = text.indexOf(':');
+      if (colonIdx === -1) return { prefix: text, note: null };
+      const prefix = text.slice(0, colonIdx).trim();
+      const note = text.slice(colonIdx + 1).trim();
+      return { prefix: prefix || text, note: note || null };
+    };
+
+    if (lowerReason.includes('tempat sampah') && lowerReason.includes('pemulihan')) {
+      const m = rawReason.match(/Pemulihan\s+(\d+\s+PIN)/i);
+      return {
+        tone: 'restore',
+        badgeLabel: 'Pulihkan PIN',
+        badgeClass: badgeStyles.restore,
+        headline: m ? `${m[1]} dikembalikan ke daftar aktif` : rawReason,
+        note: null,
+      };
+    }
+
+    if (lowerReason.includes('hapus') && (lowerReason.includes('pin') || firstField.includes('pin dihapus'))) {
+      const { prefix, note } = splitActionAndReason(rawReason);
+      const countMatch = prefix.match(/(\d+\s+PIN)/i);
+      const qtyLabel = countMatch ? countMatch[1] : 'PIN';
+      const isReleasedFromProject = prefix.toLowerCase().includes('lepas');
+      return {
+        tone: 'delete',
+        badgeLabel: 'Hapus PIN',
+        badgeClass: badgeStyles.delete,
+        headline: isReleasedFromProject
+          ? `${qtyLabel} proyek dilepas & masuk Tempat Sampah`
+          : `${qtyLabel} dipindahkan ke Tempat Sampah`,
+        note,
+      };
+    }
+
+    if (lowerReason.includes('lepas alokasi')) {
+      const { prefix, note } = splitActionAndReason(rawReason);
+      const countMatch = prefix.match(/(\d+\s+PIN)/i);
+      return {
+        tone: 'release',
+        badgeLabel: 'Lepas PIN',
+        badgeClass: badgeStyles.release,
+        headline: countMatch ? `${countMatch[1]} dikembalikan ke status Tersedia` : prefix,
+        note,
+      };
+    }
+
+    if (lowerReason.startsWith('membatalkan alokasi proyek')) {
+      const { note: projName } = splitActionAndReason(rawReason);
+      return {
+        tone: 'release',
+        badgeLabel: 'Lepas Proyek',
+        badgeClass: badgeStyles.release,
+        headline: projName ? `Seluruh tag proyek ${projName} dilepas ke Tersedia` : rawReason,
+        note: null,
+      };
+    }
+
+    if (lowerReason.startsWith('alokasi ')) {
+      const match = rawReason.match(/^Alokasi\s+(.+?)\s+untuk\s+proyek:\s*(.+)$/i);
+      return {
+        tone: 'allocate',
+        badgeLabel: 'Alokasi Proyek',
+        badgeClass: badgeStyles.allocate,
+        headline: match ? `${match[1]} dialokasikan ke proyek ${match[2]}` : rawReason,
+        note: null,
+      };
+    }
+
+    if ((firstField.includes('status batch') && firstNew === 'disuspend') || lowerReason.includes('suspensi')) {
+      return {
+        tone: 'suspend',
+        badgeLabel: 'Disuspend',
+        badgeClass: badgeStyles.suspend,
+        headline: 'Batch dinonaktifkan sementara',
+        note: rawReason || null,
+      };
+    }
+
+    if ((firstField.includes('status batch') && (firstOld === 'disuspend' || firstNew === 'aktif'))) {
+      return {
+        tone: 'activate',
+        badgeLabel: 'Diaktifkan',
+        badgeClass: badgeStyles.activate,
+        headline: 'Batch diaktifkan kembali',
+        note: rawReason || null,
+      };
+    }
+
+    if (lowerReason.includes('url pengalihan') || firstField.includes('url pengalihan')) {
+      return {
+        tone: 'url',
+        badgeLabel: 'Pengaturan QR',
+        badgeClass: badgeStyles.url,
+        headline: 'Tautan tujuan & tipe QR diperbarui',
+        note: null,
+      };
+    }
+
+    const isProjectEdit = changes.some((c: any) =>
+      ['nama proyek', 'spesifikasi material', 'kode + type', 'masa garansi', 'pembaruan data proyek'].includes(
+        String(c?.field || '').toLowerCase()
+      )
+    );
+    if (isProjectEdit) {
+      return {
+        tone: 'update',
+        badgeLabel: 'Edit Proyek',
+        badgeClass: badgeStyles.update,
+        headline: 'Data proyek teralokasi diperbarui',
+        note: rawReason || null,
+      };
+    }
+
+    return {
+      tone: 'update',
+      badgeLabel: 'Pembaruan',
+      badgeClass: badgeStyles.update,
+      headline: rawReason || 'Perubahan data batch',
+      note: null,
+    };
+  };
+
+  const getAuditChangeNewValueClass = (tone: AuditTone, fieldName: string, oldVal: string, newVal: string): string => {
+    const f = fieldName.toLowerCase();
+    const nv = newVal.toLowerCase();
+
+    if (f.includes('total tag batch')) {
+      const oldNum = Number(oldVal.replace(/[^\d]/g, ''));
+      const newNum = Number(newVal.replace(/[^\d]/g, ''));
+      if (!Number.isNaN(oldNum) && !Number.isNaN(newNum) && newNum < oldNum) {
+        return 'text-slate-700 dark:text-zinc-200';
+      }
+    }
+
+    if (nv.includes('tempat sampah') || tone === 'delete') {
+      if (f.startsWith('proyek ') && !nv.startsWith('0 tag')) {
+        return 'text-slate-700 dark:text-zinc-200';
+      }
+      return 'text-rose-600 dark:text-rose-400';
+    }
+
+    if (tone === 'release' || tone === 'suspend' || nv === 'disuspend' || nv.includes('tersedia kembali')) {
+      return 'text-amber-600 dark:text-amber-400';
+    }
+
+    if (tone === 'allocate' || tone === 'restore' || tone === 'activate' || nv.includes('aktif')) {
+      return 'text-emerald-600 dark:text-emerald-400';
+    }
+
+    return 'text-sky-600 dark:text-sky-400';
+  };
+
+  const clearTagSelections = () => {
+    setSelectedTagsToAllocate([]);
+    setSelectedTagKind(null);
+    setSelectedTagMetaMap({});
+  };
+
+  const toggleTagSelection = (tag: any) => {
+    if (!tag || !tag.id) return;
+    const isAvailable = tag.status === 'Tersedia' && !tag.project;
+    const isB2BAllocated = isB2BBatch(activeBatch) && tag.status === 'Telah Digunakan' && Boolean(tag.project);
+
+    const canSelectAvailable = (isB2BBatch(activeBatch) && canAllocateBatch && activeBatch?.status !== 'Disuspend') || canDeleteBatch;
+    const canSelectAllocated = isB2BAllocated && (canAllocateBatch || canDeleteBatch);
+
+    if (isAvailable && !canSelectAvailable) return;
+    if (isB2BAllocated && !canSelectAllocated) return;
+    if (!isAvailable && !isB2BAllocated) return;
+
+    const kind: 'available' | 'allocated' = isAvailable ? 'available' : 'allocated';
+    if (selectedTagKind && selectedTagKind !== kind && selectedTagsToAllocate.length > 0) {
+      return;
+    }
+
+    setSelectedTagsToAllocate((prev) => {
+      const exists = prev.includes(tag.id);
+      const next = exists ? prev.filter((id) => id !== tag.id) : [...prev, tag.id];
+      if (next.length === 0) {
+        setSelectedTagKind(null);
+      } else if (!selectedTagKind) {
+        setSelectedTagKind(kind);
+      }
+      return next;
+    });
+
+    setSelectedTagMetaMap((prev) => {
+      const next = { ...prev };
+      if (next[tag.id]) {
+        delete next[tag.id];
+      } else {
+        next[tag.id] = {
+          id: tag.id,
+          pin: tag.pin,
+          tagNumber: tag.tagNumber,
+          status: tag.status,
+          project: tag.project ?? null,
+        };
+      }
+      return next;
+    });
+  };
+
+  const renderTagSelectionBanner = (context: 'tags' | 'projects') => {
+    const isB2B = isB2BBatch(activeBatch);
+    const hasAvailableAction = (isB2B && canAllocateBatch && activeBatch?.status !== 'Disuspend') || canDeleteBatch;
+    const availableCount = Math.max(0, (tagsTotalCount || activeBatch?.qty || 0) - tagsUsedCount);
+
+    if (selectedTagsToAllocate.length > 0 && selectedTagKind === 'allocated') {
+      const selectedProjNames = Array.from(
+        new Set(
+          selectedTagsToAllocate
+            .map((id) => selectedTagMetaMap[id]?.project)
+            .filter((p): p is string => Boolean(p))
+        )
+      );
+      return (
+        <div
+          className={`bg-slate-100/90 dark:bg-zinc-800/80 border border-slate-200 dark:border-zinc-700 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 flex-shrink-0 text-xs animate-in fade-in ${
+            context === 'tags' ? 'mb-3' : ''
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-1.5 text-slate-700 dark:text-zinc-200">
+            <span className="font-bold text-slate-800 dark:text-zinc-100">
+              {selectedTagsToAllocate.length} PIN Teralokasi dipilih
+            </span>
+            {selectedProjNames.length > 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 font-semibold text-[11px] text-slate-700 dark:text-zinc-300">
+                {selectedProjNames.join(', ')}
+              </span>
+            )}
+            {context === 'tags' && (
+              <span className="text-slate-500 dark:text-zinc-400">
+                · PIN hijau terkunci sementara.
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={clearTagSelections}
+            className="text-rose-600 dark:text-rose-400 hover:underline font-semibold cursor-pointer whitespace-nowrap"
+          >
+            Batal Pilih ({selectedTagsToAllocate.length})
+          </button>
+        </div>
+      );
+    }
+
+    if (selectedTagsToAllocate.length > 0 && selectedTagKind === 'available') {
+      return (
+        <div
+          className={`bg-[#fcf7f3] dark:bg-zinc-800/70 border border-[#c28e62]/40 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 flex-shrink-0 text-xs animate-in fade-in ${
+            context === 'tags' ? 'mb-3' : ''
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-1.5 text-slate-700 dark:text-zinc-200">
+            <span className="font-bold text-[#b07d53] dark:text-[#d4a379]">
+              Sedang memilih {selectedTagsToAllocate.length} PIN Tersedia
+            </span>
+            {isB2B && (
+              <span className="text-slate-500 dark:text-zinc-400">
+                · Kosongkan pilihan dulu jika ingin memilih PIN proyek.
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={clearTagSelections}
+            className="text-rose-600 dark:text-rose-400 hover:underline font-semibold cursor-pointer whitespace-nowrap"
+          >
+            Batal Pilih ({selectedTagsToAllocate.length})
+          </button>
+        </div>
+      );
+    }
+
+    if (context === 'tags' && isB2B && hasAvailableAction && availableCount === 0) {
+      return (
+        <div className="bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 rounded-xl px-3.5 py-2.5 mb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-amber-900 dark:text-amber-300">
+            <CheckCircle2 size={16} className="text-amber-600 dark:text-amber-400 flex-shrink-0" />
+            <span>
+              <strong>Semua Tag Telah Teralokasi:</strong> Anda masih dapat memilih PIN abu-abu di bawah untuk melepas atau menghapusnya, atau kelola langsung per proyek.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('projects')}
+            className="text-xs font-semibold text-[#c28e62] hover:underline whitespace-nowrap self-start sm:self-auto cursor-pointer"
+          >
+            Kelola di Tab Proyek →
+          </button>
+        </div>
+      );
+    }
+
+    return null;
   };
 
   const loadBatchDetailData = async (batchId: string, page = 1, search = '', filter = 'all') => {
@@ -4011,10 +4520,39 @@ export default function App() {
       ]);
 
       if (summaryRes) {
+        const nextProjects = Array.isArray(summaryRes.projects) ? summaryRes.projects : [];
+        const isNamedProjectFilter = filter !== 'all' && filter !== 'available' && filter !== 'used';
+        const filterProjectStillExists = !isNamedProjectFilter || nextProjects.some((p: any) => p.name === filter);
+
         setTagsTotalCount(summaryRes.totalTags);
         setTagsAvailableCount(summaryRes.availableCount);
         setTagsUsedCount(summaryRes.usedCount);
-        setBatchProjectsList(summaryRes.projects || []);
+        setBatchProjectsList(nextProjects);
+        if (summaryRes.batch) {
+          setActiveBatch((prev: any) =>
+            prev && prev.id === batchId
+              ? {
+                  ...prev,
+                  ...summaryRes.batch,
+                  qty: summaryRes.totalTags ?? summaryRes.batch.qty ?? prev.qty,
+                  actualTagCount: summaryRes.totalTags ?? prev.actualTagCount,
+                  availableCount: summaryRes.availableCount ?? prev.availableCount,
+                  usedCount: summaryRes.usedCount ?? prev.usedCount,
+                }
+              : prev
+          );
+        }
+
+        if (!filterProjectStillExists) {
+          setTagProjectFilter('all');
+          const fallbackTagsRes = await api.getBatchTags(batchId, 1, 96, search, 'all', 'all');
+          if (fallbackTagsRes) {
+            setCurrentTags(fallbackTagsRes.tags || []);
+            setTagsPage(fallbackTagsRes.page || 1);
+            setTagsTotalPages(fallbackTagsRes.totalPages || 1);
+            return;
+          }
+        }
       }
 
       if (tagsRes) {
@@ -4057,17 +4595,514 @@ export default function App() {
     }
   };
 
-  const handleQuickSelectAvailable = (count: number) => {
-    if (!isB2BBatch(activeBatch)) return;
-    const availableTagIds = currentTags
-      .filter(t => t.status === 'Tersedia')
-      .map(t => t.id);
-    
-    if (count === -1) {
-      setSelectedTagsToAllocate(availableTagIds);
-    } else {
-      setSelectedTagsToAllocate(availableTagIds.slice(0, count));
+  const openTagActionConfirm = (
+    mode: 'delete_available' | 'deallocate' | 'delete_allocated'
+  ) => {
+    const tags = selectedTagsToAllocate
+      .map((id) => selectedTagMetaMap[id] || currentTags.find((t) => t.id === id))
+      .filter(Boolean)
+      .map((t: any) => ({
+        id: t.id,
+        pin: t.pin,
+        tagNumber: t.tagNumber,
+        project: t.project ?? null,
+      }));
+    if (tags.length === 0) return;
+    setDeleteTagsReason('');
+    setTagActionModal({ mode, tags });
+  };
+
+  const handleConfirmTagAction = async () => {
+    if (!activeBatch || !tagActionModal || tagActionModal.tags.length === 0 || isDeletingTags) return;
+    const { mode, tags } = tagActionModal;
+    const targetIds = tags.map((t) => t.id);
+
+    setIsDeletingTags(true);
+    try {
+      if (mode === 'deallocate') {
+        const res = await api.deallocateBatchTags(activeBatch.id, {
+          tagIds: targetIds,
+          reason: deleteTagsReason.trim() || undefined,
+        });
+        const count = typeof res?.deallocatedCount === 'number' ? res.deallocatedCount : targetIds.length;
+
+        setTagActionModal(null);
+        setDeleteTagsReason('');
+        setHoveredTagInfo(null);
+        clearTagSelections();
+
+        await Promise.all([
+          loadBatchDetailData(activeBatch.id, 1, tagSearch, tagProjectFilter),
+          api.getBatches().then((b) => { if (Array.isArray(b)) setBatches(b); }).catch(() => {}),
+          api.getAuditLogs().then((l) => { if (Array.isArray(l)) setAuditLogs(l); }).catch(() => {}),
+          api.getDashboardStats().then((s) => { if (s) setDashboardStats(s); }).catch(() => {}),
+        ]);
+
+        triggerAlert(
+          'PIN Dikembalikan ke Tersedia',
+          `${count} PIN berhasil dilepas dari proyek dan kembali berstatus Tersedia.`,
+          'success'
+        );
+        return;
+      }
+
+      const res = await api.deleteBatchTags(activeBatch.id, {
+        tagIds: targetIds,
+        reason: deleteTagsReason.trim() || undefined,
+        allowAllocatedRelease: mode === 'delete_allocated',
+      });
+
+      const deletedCount = typeof res?.deletedCount === 'number' ? res.deletedCount : targetIds.length;
+      const remainingQty = typeof res?.remainingQty === 'number' ? res.remainingQty : undefined;
+
+      setTagActionModal(null);
+      setDeleteTagsReason('');
+      setHoveredTagInfo(null);
+      clearTagSelections();
+
+      if (remainingQty !== undefined) {
+        setActiveBatch((prev: any) =>
+          prev && prev.id === activeBatch.id
+            ? { ...prev, qty: remainingQty, actualTagCount: remainingQty }
+            : prev
+        );
+      }
+
+      await Promise.all([
+        loadBatchDetailData(activeBatch.id, 1, tagSearch, tagProjectFilter),
+        api.getBatches().then((b) => { if (Array.isArray(b)) setBatches(b); }).catch(() => {}),
+        api.getAuditLogs().then((l) => { if (Array.isArray(l)) setAuditLogs(l); }).catch(() => {}),
+        api.getDashboardStats().then((s) => { if (s) setDashboardStats(s); }).catch(() => {}),
+      ]);
+      refreshTrashCount();
+
+      triggerAlert(
+        'PIN Dipindahkan ke Tempat Sampah',
+        `${deletedCount} PIN dari batch ${activeBatch.batchId} dipindahkan ke Tempat Sampah (dapat dipulihkan selama 30 hari) dan dinonaktifkan dari verifikasi QR.`,
+        'success'
+      );
+    } catch (err: any) {
+      triggerAlert(
+        mode === 'deallocate' ? 'Gagal Melepas Alokasi PIN' : 'Gagal Menghapus PIN',
+        err?.message || 'Operasi ditolak demi menjaga integritas data.',
+        'error'
+      );
+    } finally {
+      setIsDeletingTags(false);
     }
+  };
+
+  const handleUpdateMaterialSpecOptions = async (
+    nextOptions: string[],
+    meta: EditableAttributeMeta
+  ) => {
+    const prevOptions = materialSpecOptions;
+    setMaterialSpecOptions(nextOptions);
+    setIsSavingProjectAttributes(true);
+    try {
+      const res = await api.updateProjectAttributes({ materialSpecs: nextOptions });
+      if (Array.isArray(res?.materialSpecs)) {
+        setMaterialSpecOptions(res.materialSpecs);
+      }
+      if (meta.action === 'edit' && meta.previousValue) {
+        const prevLower = meta.previousValue.trim().toLowerCase();
+        setAllocationForm((f) =>
+          f.specs.trim().toLowerCase() === prevLower ? { ...f, specs: meta.value } : f
+        );
+        setEditProjectForm((f) =>
+          f.specs.trim().toLowerCase() === prevLower ? { ...f, specs: meta.value } : f
+        );
+      }
+    } catch (err: any) {
+      setMaterialSpecOptions(prevOptions);
+      triggerAlert(
+        'Gagal Menyimpan Atribut',
+        err?.message || 'Terjadi kesalahan saat menyimpan daftar spesifikasi material.',
+        'error'
+      );
+    } finally {
+      setIsSavingProjectAttributes(false);
+    }
+  };
+
+  const handleUpdateWarrantyOptions = async (
+    nextOptions: WarrantyAttributeOption[],
+    meta: WarrantyAttributeMeta
+  ) => {
+    const prevOptions = warrantyOptions;
+    setWarrantyOptions(nextOptions);
+    setIsSavingProjectAttributes(true);
+    try {
+      const res = await api.updateProjectAttributes({ warranties: nextOptions });
+      if (Array.isArray(res?.warranties)) {
+        setWarrantyOptions(
+          res.warranties
+            .map((w: unknown) => normalizeWarrantyAttribute(w))
+            .filter((w: WarrantyAttributeOption | null): w is WarrantyAttributeOption => w !== null)
+        );
+      }
+      if (meta.action === 'edit' && meta.previousLabel) {
+        const prevLower = meta.previousLabel.trim().toLowerCase();
+        setAllocationForm((f) =>
+          f.warranty.trim().toLowerCase() === prevLower
+            ? {
+                ...f,
+                warranty: meta.option.label,
+                warrantyDurationValue: meta.option.durationValue,
+                warrantyDurationUnit: meta.option.durationUnit,
+              }
+            : f
+        );
+        setEditProjectForm((f) =>
+          f.warranty.trim().toLowerCase() === prevLower
+            ? {
+                ...f,
+                warranty: meta.option.label,
+                warrantyDurationValue: meta.option.durationValue,
+                warrantyDurationUnit: meta.option.durationUnit,
+              }
+            : f
+        );
+      }
+    } catch (err: any) {
+      setWarrantyOptions(prevOptions);
+      triggerAlert(
+        'Gagal Menyimpan Atribut',
+        err?.message || 'Terjadi kesalahan saat menyimpan daftar masa garansi.',
+        'error'
+      );
+    } finally {
+      setIsSavingProjectAttributes(false);
+    }
+  };
+
+  const renderWarrantySchedulePreview = (
+    warrantyLabel: string,
+    startDate: string,
+    durationValue: number,
+    durationUnit: WarrantyDurationUnit
+  ) => {
+    if (!warrantyLabel.trim()) return null;
+
+    if (durationUnit === 'none' || durationValue < 1) {
+      return (
+        <div className="px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-zinc-800/70 border border-slate-200/80 dark:border-zinc-700 text-[11px] text-slate-500 dark:text-zinc-400 flex items-center gap-2">
+          <ShieldCheck size={14} className="text-[#c28e62] shrink-0" />
+          <span>Garansi ini tidak memiliki durasi hari/bulan/tahun sehingga tanggal berakhir tidak dihitung otomatis.</span>
+        </div>
+      );
+    }
+
+    if (!startDate) {
+      return (
+        <div className="px-3.5 py-2 rounded-2xl bg-slate-50 dark:bg-zinc-800/70 border border-slate-200/80 dark:border-zinc-700 text-[11px] text-slate-500 dark:text-zinc-400 flex items-center gap-2">
+          <Clock size={14} className="text-[#c28e62] shrink-0" />
+          <span>Pilih <strong>Tanggal Mulai Garansi</strong> di kalender untuk menghitung otomatis tanggal berakhir ({formatDurationBadge(durationValue, durationUnit)}).</span>
+        </div>
+      );
+    }
+
+    const endDate = calculateWarrantyEndDate(startDate, durationValue, durationUnit);
+    if (!endDate) return null;
+    const statusInfo = evaluateWarrantyStatus(endDate);
+    const badgeClass =
+      statusInfo.status === 'expired'
+        ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800/60'
+        : statusInfo.status === 'expiring'
+        ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/60'
+        : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60';
+
+    return (
+      <div className="px-3.5 py-2.5 rounded-2xl bg-[#fcf7f3] dark:bg-[#c28e62]/10 border border-[#c28e62]/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-700 dark:text-zinc-200">
+          <ShieldCheck size={14} className="text-[#c28e62] shrink-0" />
+          <span>
+            Berlaku <strong className="font-semibold">{formatIsoDateShortId(startDate)}</strong>
+            {' '}s/d{' '}
+            <strong className="font-bold text-[#b07d53] dark:text-[#d4a379]">{formatIsoDateShortId(endDate)}</strong>
+          </span>
+          <span className="text-[11px] text-slate-500 dark:text-zinc-400">
+            ({formatDurationBadge(durationValue, durationUnit)})
+          </span>
+        </div>
+        <span className={`px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${badgeClass}`}>
+          {statusInfo.label}{statusInfo.detail ? ` · ${statusInfo.detail}` : ''}
+        </span>
+      </div>
+    );
+  };
+
+  const renderProjectFormModal = ({
+    mode,
+    onClose,
+    onSubmit,
+    zIndexClass,
+    summaryLabel,
+    summaryTitle,
+    tagCountText,
+    batchCode,
+    projectName,
+    onProjectNameChange,
+    specsRequired,
+    values,
+    onChangeValues,
+    reasonValue,
+    onReasonChange,
+    errorText,
+    validationHint,
+    isSubmitDisabled,
+    submitLabel,
+  }: {
+    mode: 'create' | 'edit';
+    onClose: () => void;
+    onSubmit: () => void;
+    zIndexClass: string;
+    summaryLabel: string;
+    summaryTitle: string;
+    tagCountText: string;
+    batchCode?: string;
+    projectName: string;
+    onProjectNameChange: (val: string) => void;
+    specsRequired?: boolean;
+    values: {
+      specs: string;
+      codeType: string;
+      warranty: string;
+      warrantyStartDate: string;
+      warrantyDurationValue: number;
+      warrantyDurationUnit: WarrantyDurationUnit;
+      prodCode: string;
+      note: string;
+    };
+    onChangeValues: (patch: Partial<{
+      specs: string;
+      codeType: string;
+      warranty: string;
+      warrantyStartDate: string;
+      warrantyDurationValue: number;
+      warrantyDurationUnit: WarrantyDurationUnit;
+      prodCode: string;
+      note: string;
+    }>) => void;
+    reasonValue?: string;
+    onReasonChange?: (val: string) => void;
+    errorText?: string | null;
+    validationHint: { ok: boolean; text: string };
+    isSubmitDisabled: boolean;
+    submitLabel: string;
+  }) => {
+    const inputCls = MODAL_INPUT_CLASS;
+    const textareaCls = MODAL_TEXTAREA_CLASS;
+    const labelCls = MODAL_LABEL_CLASS;
+
+    return (
+      <AppModal
+        isOpen
+        onClose={onClose}
+        zIndexClass={zIndexClass}
+        maxWidthClass="max-w-2xl"
+        title={mode === 'edit' ? 'Edit Data Proyek' : 'Alokasikan Tag ke Proyek'}
+        icon={mode === 'edit' ? <Edit3 size={18} /> : <Building2 size={18} />}
+        footerClassName="px-5 sm:px-6 py-3.5 bg-slate-50/90 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row items-center justify-between gap-2.5 flex-shrink-0"
+        footer={
+          <>
+            <div className="text-[11px] flex items-center gap-1.5 self-start sm:self-auto">
+              {validationHint.ok ? (
+                <span className="text-emerald-600 dark:text-emerald-400 font-medium inline-flex items-center gap-1">
+                  <CheckCircle2 size={12} />
+                  <span>{validationHint.text}</span>
+                </span>
+              ) : (
+                <span className="text-amber-600 dark:text-amber-400 font-medium inline-flex items-center gap-1">
+                  <AlertCircle size={12} />
+                  <span>{validationHint.text}</span>
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
+              <ModalButton variant="secondary" onClick={onClose}>
+                Batal
+              </ModalButton>
+              <ModalButton
+                variant="primary"
+                onClick={onSubmit}
+                disabled={isSubmitDisabled}
+              >
+                <span>{submitLabel}</span>
+              </ModalButton>
+            </div>
+          </>
+        }
+      >
+        <ModalSummaryBanner
+          label={summaryLabel}
+          title={summaryTitle}
+          metaText={mode === 'edit' ? batchCode : undefined}
+          badgeText={tagCountText}
+        />
+
+        {/* ROW 1: NAMA PROYEK (1 BARIS PENUH) */}
+            <div>
+              <label className={labelCls}>
+                Nama Proyek <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                value={projectName}
+                onChange={(e) => onProjectNameChange(e.target.value)}
+                placeholder="Contoh: RSUD Kediri, Hotel Aston"
+                className={inputCls}
+              />
+            </div>
+
+            {/* ROW 2: SPESIFIKASI MATERIAL & KODE / TYPE */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className={labelCls}>
+                  Spesifikasi Material {specsRequired && <span className="text-rose-500">*</span>}
+                </label>
+                <EditableAttributeSelect
+                  value={values.specs}
+                  onChange={(val) => onChangeValues({ specs: val })}
+                  options={materialSpecOptions}
+                  onUpdateOptions={(next, meta) => handleUpdateMaterialSpecOptions(next, meta)}
+                  placeholder="Pilih spesifikasi material..."
+                  searchPlaceholder="Cari spesifikasi material..."
+                  addPlaceholder="Tambah spesifikasi baru..."
+                  allowClear
+                  isSaving={isSavingProjectAttributes}
+                  maxLength={300}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Kode / Type</label>
+                <input
+                  type="text"
+                  value={values.codeType}
+                  onChange={(e) => onChangeValues({ codeType: e.target.value })}
+                  placeholder="Contoh: SUMAS-CUB-2026"
+                  className={inputCls}
+                />
+              </div>
+            </div>
+
+            {/* ROW 3: MASA GARANSI & TANGGAL MULAI GARANSI */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label className={labelCls}>Masa Garansi</label>
+                <WarrantyAttributeSelect
+                  value={values.warranty}
+                  onSelect={(opt) => {
+                    if (!opt) {
+                      onChangeValues({
+                        warranty: '',
+                        warrantyStartDate: '',
+                        warrantyDurationValue: 0,
+                        warrantyDurationUnit: 'none',
+                      });
+                      return;
+                    }
+                    const hasDur = opt.durationUnit !== 'none' && opt.durationValue > 0;
+                    onChangeValues({
+                      warranty: opt.label,
+                      warrantyDurationValue: hasDur ? opt.durationValue : 0,
+                      warrantyDurationUnit: hasDur ? opt.durationUnit : 'none',
+                      warrantyStartDate: hasDur ? values.warrantyStartDate || getTodayWibIso() : '',
+                    });
+                  }}
+                  options={warrantyOptions}
+                  onUpdateOptions={(next, meta) => handleUpdateWarrantyOptions(next, meta)}
+                  placeholder="Pilih masa garansi..."
+                  searchPlaceholder="Cari masa garansi..."
+                  allowClear
+                  isSaving={isSavingProjectAttributes}
+                />
+              </div>
+              <div>
+                <label className={labelCls}>Tanggal Mulai Garansi</label>
+                <WarrantyCalendarPicker
+                  value={values.warrantyStartDate}
+                  onChange={(iso) => onChangeValues({ warrantyStartDate: iso })}
+                  disabled={
+                    !values.warranty.trim() ||
+                    values.warrantyDurationUnit === 'none' ||
+                    values.warrantyDurationValue < 1
+                  }
+                  placeholder={
+                    values.warranty.trim() && values.warrantyDurationUnit !== 'none'
+                      ? 'Pilih tanggal mulai...'
+                      : 'Pilih masa garansi dulu'
+                  }
+                />
+              </div>
+            </div>
+
+            {renderWarrantySchedulePreview(
+              values.warranty,
+              values.warrantyStartDate,
+              values.warrantyDurationValue,
+              values.warrantyDurationUnit
+            )}
+
+            {/* ROW 4: KODE PRODUKSI */}
+            <div>
+              <label className={labelCls}>Kode Produksi</label>
+              <input
+                type="text"
+                value={values.prodCode}
+                onChange={(e) => onChangeValues({ prodCode: e.target.value })}
+                placeholder="Contoh: PRD-2026-10-A"
+                className={inputCls}
+              />
+            </div>
+
+            {/* ROW 5: DESKRIPSI PROYEK (+ ALASAN PERUBAHAN UNTUK EDIT) */}
+            {mode === 'edit' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className={labelCls}>Deskripsi Proyek</label>
+                  <textarea
+                    rows={2}
+                    value={values.note}
+                    onChange={(e) => onChangeValues({ note: e.target.value })}
+                    placeholder="Tuliskan deskripsi proyek, lokasi gedung, atau keterangan..."
+                    className={textareaCls}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>
+                    Alasan Perubahan <span className="text-rose-500">*</span>
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={reasonValue || ''}
+                    onChange={(e) => onReasonChange?.(e.target.value)}
+                    placeholder="Jelaskan alasan perubahan untuk riwayat audit..."
+                    className={textareaCls}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label className={labelCls}>Deskripsi Proyek</label>
+                <textarea
+                  rows={2}
+                  value={values.note}
+                  onChange={(e) => onChangeValues({ note: e.target.value })}
+                  placeholder="Tuliskan deskripsi proyek, lokasi gedung, atau keterangan..."
+                  className={textareaCls}
+                />
+              </div>
+            )}
+
+            {errorText && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-600 dark:text-rose-400 flex items-center gap-2">
+                <AlertCircle size={14} className="shrink-0" />
+                <span>{errorText}</span>
+              </div>
+            )}
+      </AppModal>
+    );
   };
 
   const handleSaveAllocation = async () => {
@@ -4087,6 +5122,15 @@ export default function App() {
         specs: allocationForm.specs.trim(),
         codeType: allocationForm.codeType.trim() || '-',
         warranty: allocationForm.warranty.trim() || '-',
+        warrantyStartDate: allocationForm.warrantyStartDate || null,
+        warrantyDurationValue:
+          allocationForm.warrantyDurationUnit !== 'none' && allocationForm.warrantyDurationValue > 0
+            ? allocationForm.warrantyDurationValue
+            : null,
+        warrantyDurationUnit:
+          allocationForm.warrantyDurationUnit !== 'none' && allocationForm.warrantyDurationValue > 0
+            ? allocationForm.warrantyDurationUnit
+            : null,
         prodCode: allocationForm.prodCode.trim() || '-',
         note: allocationForm.note.trim() || '-'
       });
@@ -4118,9 +5162,19 @@ export default function App() {
         'success'
       );
 
-      setSelectedTagsToAllocate([]);
+      clearTagSelections();
       setIsAllocateModalOpen(false);
-      setAllocationForm({ project: '', codeType: '', specs: '', warranty: '', prodCode: '', note: '' });
+      setAllocationForm({
+        project: '',
+        codeType: '',
+        specs: '',
+        warranty: '',
+        warrantyStartDate: '',
+        warrantyDurationValue: 0,
+        warrantyDurationUnit: 'none',
+        prodCode: '',
+        note: ''
+      });
     } catch (err: any) {
       console.error('Gagal simpan alokasi ke database:', err);
       triggerAlert(
@@ -4496,8 +5550,12 @@ export default function App() {
 
     // Sinkronkan ke SQLite
     api.updateBatch(targetBatch.id, { status: 'Disuspend' })
-      .then(() => {
-        api.createAuditLog(newLog).catch(err => console.error(err));
+      .then(async () => {
+        await api.createAuditLog(newLog).catch(err => console.error(err));
+        await Promise.all([
+          api.getAuditLogs().then((l) => { if (Array.isArray(l)) setAuditLogs(l); }).catch(() => {}),
+          api.getDashboardStats().then((s) => { if (s) setDashboardStats(s); }).catch(() => {}),
+        ]);
         triggerAlert(
           'Batch Disuspend',
           `Batch "${targetBatch.batchId}" berhasil dinonaktifkan sementara.`,
@@ -4546,8 +5604,12 @@ export default function App() {
 
     // Sinkronkan ke SQLite
     api.updateBatch(targetBatch.id, { status: 'Aktif' })
-      .then(() => {
-        api.createAuditLog(newLog).catch(err => console.error(err));
+      .then(async () => {
+        await api.createAuditLog(newLog).catch(err => console.error(err));
+        await Promise.all([
+          api.getAuditLogs().then((l) => { if (Array.isArray(l)) setAuditLogs(l); }).catch(() => {}),
+          api.getDashboardStats().then((s) => { if (s) setDashboardStats(s); }).catch(() => {}),
+        ]);
         triggerAlert(
           'Batch Diaktifkan Kembali',
           `Batch "${targetBatch.batchId}" telah aktif dan siap digunakan.`,
@@ -4566,12 +5628,27 @@ export default function App() {
   const openEditProjectModal = (proj: any) => {
     setProjectToEdit(proj);
     setEditProjectError(null);
+    const wLabel = proj.warranty && proj.warranty !== '-' ? proj.warranty : '';
+    const matchedOpt = warrantyOptions.find(
+      (opt) => opt.label.trim().toLowerCase() === wLabel.trim().toLowerCase()
+    );
+    const rawUnit = proj.warrantyDurationUnit || matchedOpt?.durationUnit || 'none';
+    const normUnit: WarrantyDurationUnit =
+      rawUnit === 'days' || rawUnit === 'months' || rawUnit === 'years' ? rawUnit : 'none';
+    const normVal =
+      typeof proj.warrantyDurationValue === 'number' && proj.warrantyDurationValue > 0
+        ? proj.warrantyDurationValue
+        : matchedOpt?.durationValue || 0;
+
     setEditProjectForm({
       oldProjectName: proj.name,
       name: proj.name,
       specs: proj.specs && proj.specs !== '-' ? proj.specs : '',
       codeType: proj.codeType && proj.codeType !== '-' ? proj.codeType : '',
-      warranty: proj.warranty && proj.warranty !== '-' ? proj.warranty : '',
+      warranty: wLabel,
+      warrantyStartDate: proj.warrantyStartDate || '',
+      warrantyDurationValue: normUnit !== 'none' ? normVal : 0,
+      warrantyDurationUnit: normVal > 0 ? normUnit : 'none',
       prodCode: proj.prodCode && proj.prodCode !== '-' ? proj.prodCode : '',
       note: proj.note && proj.note !== '-' ? proj.note : '',
       reason: ''
@@ -4590,6 +5667,15 @@ export default function App() {
         specs: editProjectForm.specs.trim(),
         codeType: editProjectForm.codeType.trim(),
         warranty: editProjectForm.warranty.trim(),
+        warrantyStartDate: editProjectForm.warrantyStartDate || null,
+        warrantyDurationValue:
+          editProjectForm.warrantyDurationUnit !== 'none' && editProjectForm.warrantyDurationValue > 0
+            ? editProjectForm.warrantyDurationValue
+            : null,
+        warrantyDurationUnit:
+          editProjectForm.warrantyDurationUnit !== 'none' && editProjectForm.warrantyDurationValue > 0
+            ? editProjectForm.warrantyDurationUnit
+            : null,
         prodCode: editProjectForm.prodCode.trim(),
         note: editProjectForm.note.trim()
       });
@@ -4604,8 +5690,22 @@ export default function App() {
       if ((projectToEdit?.codeType || '-') !== (editProjectForm.codeType.trim() || '-')) {
         changes.push({ field: 'Kode + Type', old: projectToEdit?.codeType || '-', new: editProjectForm.codeType.trim() || '-' });
       }
-      if ((projectToEdit?.warranty || '-') !== (editProjectForm.warranty.trim() || '-')) {
-        changes.push({ field: 'Garansi Pemasangan', old: projectToEdit?.warranty || '-', new: editProjectForm.warranty.trim() || '-' });
+      const nextWarrantyEnd =
+        editProjectForm.warrantyStartDate && editProjectForm.warrantyDurationValue > 0
+          ? calculateWarrantyEndDate(
+              editProjectForm.warrantyStartDate,
+              editProjectForm.warrantyDurationValue,
+              editProjectForm.warrantyDurationUnit
+            )
+          : null;
+      const prevWarrantySummary = projectToEdit?.warrantyStartDate && projectToEdit?.warrantyEndDate
+        ? `${projectToEdit?.warranty || '-'} (${formatIsoDateShortId(projectToEdit.warrantyStartDate)} - ${formatIsoDateShortId(projectToEdit.warrantyEndDate)})`
+        : (projectToEdit?.warranty || '-');
+      const nextWarrantySummary = editProjectForm.warrantyStartDate && nextWarrantyEnd
+        ? `${editProjectForm.warranty.trim() || '-'} (${formatIsoDateShortId(editProjectForm.warrantyStartDate)} - ${formatIsoDateShortId(nextWarrantyEnd)})`
+        : (editProjectForm.warranty.trim() || '-');
+      if (prevWarrantySummary !== nextWarrantySummary) {
+        changes.push({ field: 'Masa Garansi', old: prevWarrantySummary, new: nextWarrantySummary });
       }
 
       if (changes.length === 0) {
@@ -4666,18 +5766,30 @@ export default function App() {
     const targetTab = (!isB2BBatch(batch) && initialTab === 'projects') ? 'tags' : initialTab;
     setActiveTab(targetTab);
     setTagSearch('');
-    setSelectedTagsToAllocate([]);
+    setProjectTabSearch('');
+    setHistoryTabSearch('');
+    clearTagSelections();
+    setTagActionModal(null);
+    setDeleteTagsReason('');
     setTagProjectFilter('all');
     setTagsPage(1);
     setIsDetailModalOpen(true);
     
-    // Load real summary and first page of tags from database
-    await loadBatchDetailData(batch.id, 1, '', 'all');
+    // Load real summary, tags, and fresh audit logs from database
+    await Promise.all([
+      loadBatchDetailData(batch.id, 1, '', 'all'),
+      api.getAuditLogs().then((l) => { if (Array.isArray(l)) setAuditLogs(l); }).catch(() => {}),
+    ]);
   };
 
   const closeDetailModal = () => {
     setIsDetailModalOpen(false);
-    setSelectedTagsToAllocate([]);
+    setTagSearch('');
+    setProjectTabSearch('');
+    setHistoryTabSearch('');
+    clearTagSelections();
+    setTagActionModal(null);
+    setDeleteTagsReason('');
     setHoveredTagInfo(null);
     setActiveBatch(null);
   };
@@ -4703,7 +5815,8 @@ export default function App() {
         prodCode: string; 
         note: string; 
         date: string; 
-        tagNumbers: string[] 
+        tagNumbers: string[];
+        allocatedTags: Array<{ id: string; tagNumber: string; pin: string }>;
       } 
     } = {};
 
@@ -4719,11 +5832,19 @@ export default function App() {
             prodCode: t.prodCode || '-',
             note: t.note || '-',
             date: t.allocatedAt || activeBatch?.date || '-',
-            tagNumbers: []
+            tagNumbers: [],
+            allocatedTags: [],
           };
         }
         projectsMap[t.project].count += 1;
         projectsMap[t.project].tagNumbers.push(t.tagNumber);
+        if (projectsMap[t.project].allocatedTags.length < 24) {
+          projectsMap[t.project].allocatedTags.push({
+            id: t.id,
+            tagNumber: t.tagNumber,
+            pin: t.pin,
+          });
+        }
       }
     });
 
@@ -4999,7 +6120,17 @@ export default function App() {
     if (item.category === 'scan') {
       setActiveMenu('scan');
     } else if (item.category === 'edit') {
-      const matchedBatch = batches.find(b => b.batchId === item.batchId || b.id === item.batchId);
+      const targetBatchKey = item.batchId || item.sourceId;
+      let matchedBatch = batches.find(b => b.batchId === targetBatchKey || b.id === targetBatchKey);
+      if (!matchedBatch && targetBatchKey) {
+        try {
+          const freshBatches = await api.getBatches();
+          if (Array.isArray(freshBatches)) {
+            setBatches(freshBatches);
+            matchedBatch = freshBatches.find((b: any) => b.batchId === targetBatchKey || b.id === targetBatchKey);
+          }
+        } catch (_) {}
+      }
       if (matchedBatch) {
         openDetailModal(matchedBatch, 'history');
       } else {
@@ -7619,7 +8750,19 @@ export default function App() {
                       return (
                         <tr
                           key={item.id}
-                          className="hover:bg-slate-50/80 dark:hover:bg-zinc-800/60 transition-colors"
+                          tabIndex={0}
+                          onClick={() => {
+                            if (window.getSelection()?.toString()) return;
+                            handleOpenScanDetail(item);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handleOpenScanDetail(item);
+                            }
+                          }}
+                          className="group cursor-pointer hover:bg-slate-50/90 dark:hover:bg-zinc-800/70 focus-visible:outline-none focus-visible:bg-slate-50 dark:focus-visible:bg-zinc-800/80 transition-colors"
                         >
                           {/* 1. Waktu Scan */}
                           <td className="px-5 py-3.5 whitespace-nowrap">
@@ -7720,11 +8863,14 @@ export default function App() {
                             <div className="flex items-center justify-end">
                               <button
                                 type="button"
-                                onClick={() => handleOpenScanDetail(item)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenScanDetail(item);
+                                }}
                                 data-tooltip="Detail"
                                 data-tooltip-pos="left"
                                 aria-label="Detail"
-                                className="p-2 rounded-full transition-colors cursor-pointer text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 flex items-center justify-center"
+                                className="p-2 rounded-full transition-colors cursor-pointer text-slate-400 dark:text-zinc-500 group-hover:text-[#c28e62] group-hover:bg-[#c28e62]/10 dark:group-hover:bg-[#c28e62]/15 hover:text-[#b07d53] dark:hover:text-[#d4a379] hover:bg-[#c28e62]/15 dark:hover:bg-[#c28e62]/20 flex items-center justify-center"
                               >
                                 <Eye size={16} />
                               </button>
@@ -8352,7 +9498,7 @@ export default function App() {
               if (types.includes('category')) {
                 api.getCategories().then((res) => { if (Array.isArray(res)) setCategories(res); }).catch(() => {});
               }
-              if (types.includes('batch')) {
+              if (types.includes('batch') || types.includes('tag')) {
                 Promise.all([
                   api.getBatches().catch(() => null),
                   api.getAuditLogs().catch(() => null),
@@ -8362,7 +9508,9 @@ export default function App() {
                   if (Array.isArray(l)) setAuditLogs(l);
                   if (s) setDashboardStats(s);
                 });
-                fetchScanData();
+                if (types.includes('batch')) {
+                  fetchScanData();
+                }
               }
               if (types.includes('user')) {
                 Promise.all([api.getUsers().catch(() => null), api.getBrands().catch(() => null)])
@@ -8458,28 +9606,22 @@ export default function App() {
       {isCreateBatchModalOpen && (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) setIsCreateBatchModalOpen(false); }}
-          className="fixed inset-0 bg-black/60 z-[10005] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 z-[10005] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200">
+            <ModalCloseButton onClick={() => setIsCreateBatchModalOpen(false)} />
             {/* MODAL HEADER */}
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center font-bold">
+            <div className="px-5 sm:px-6 pr-12 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center font-bold shrink-0">
                   <QrCode size={19} />
                 </div>
-                <div>
-                  <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug truncate">
                     Generate Batch Baru
                   </h3>
                 </div>
               </div>
-              <button 
-                onClick={() => setIsCreateBatchModalOpen(false)} 
-                className="text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-200 p-1.5 rounded-full hover:bg-slate-200/70 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
-                title="Tutup (Esc)"
-              >
-                <X size={18} />
-              </button>
             </div>
 
             {/* MODAL BODY */}
@@ -8656,22 +9798,17 @@ export default function App() {
             </div>
 
             {/* MODAL FOOTER */}
-            <div className="px-5 sm:px-6 py-4 bg-slate-50/90 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex justify-end gap-2.5 flex-shrink-0">
-              <button 
-                type="button"
-                onClick={() => setIsCreateBatchModalOpen(false)} 
-                className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-              >
+            <div className="px-5 sm:px-6 py-4 bg-slate-50/90 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row justify-end gap-2.5 flex-shrink-0">
+              <ModalButton variant="secondary" onClick={() => setIsCreateBatchModalOpen(false)}>
                 Batal
-              </button>
-              <button 
-                type="button"
+              </ModalButton>
+              <ModalButton
+                variant="primary"
                 onClick={handleGenerateBatch}
-                disabled={!selectedSku || !formQty} 
-                className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
+                disabled={!selectedSku || !formQty}
               >
                 Generate Batch
-              </button>
+              </ModalButton>
             </div>
           </div>
         </div>
@@ -8681,27 +9818,22 @@ export default function App() {
       {isEditUrlModalOpen && batchToEditUrl && (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) setIsEditUrlModalOpen(false); }}
-          className="fixed inset-0 bg-black/65 z-[10006] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/65 dark:bg-black/80 z-[10006] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-xl max-h-[92dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-xl max-h-[92dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200">
+            <ModalCloseButton onClick={() => setIsEditUrlModalOpen(false)} />
             {/* MODAL HEADER */}
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center font-bold">
+            <div className="px-5 sm:px-6 pr-12 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center font-bold shrink-0">
                   <Globe size={19} />
                 </div>
-                <div>
-                  <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug truncate">
                     Edit URL QR Dinamis
                   </h3>
                 </div>
               </div>
-              <button 
-                onClick={() => setIsEditUrlModalOpen(false)} 
-                className="w-8 h-8 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
             </div>
 
             {/* MODAL BODY */}
@@ -8734,233 +9866,58 @@ export default function App() {
             </div>
 
             {/* MODAL FOOTER */}
-            <div className="px-5 sm:px-6 py-4 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-end gap-2.5 bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
-              <button
-                type="button"
-                onClick={() => setIsEditUrlModalOpen(false)}
-                className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-              >
+            <div className="px-5 sm:px-6 py-4 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row items-center justify-end gap-2.5 bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
+              <ModalButton variant="secondary" onClick={() => setIsEditUrlModalOpen(false)}>
                 Batal
-              </button>
-              <button
-                type="button"
+              </ModalButton>
+              <ModalButton
+                variant="primary"
+                isLoading={isUpdatingUrl}
                 onClick={handleSaveRedirectUrl}
                 disabled={isUpdatingUrl || !editRedirectUrlInput.trim()}
-                className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
               >
-                {isUpdatingUrl ? (
-                  <span>Menyimpan...</span>
-                ) : (
-                  <span>Simpan Perubahan</span>
-                )}
-              </button>
+                <span>{isUpdatingUrl ? 'Menyimpan...' : 'Simpan Perubahan'}</span>
+              </ModalButton>
             </div>
           </div>
         </div>
       )}
 
       {/* MODAL EDIT DATA PROYEK (DI AKSES DARI HALAMAN/TAB ALOKASI PROYEK) */}
-      {isEditProjectModalOpen && (
-        <div 
-          onClick={(e) => { if (e.target === e.currentTarget) setIsEditProjectModalOpen(false); }}
-          className="fixed inset-0 bg-black/65 z-[10006] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
-        >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-2xl max-h-[92dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200">
-            {/* MODAL HEADER */}
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center font-bold">
-                  <Edit3 size={19} />
-                </div>
-                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
-                  Edit Data Proyek
-                </h3>
-              </div>
-              <button 
-                onClick={() => setIsEditProjectModalOpen(false)} 
-                data-tooltip="Tutup" data-tooltip-shortcut="Esc" data-tooltip-pos="bottom" 
-                className="text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-200 p-1.5 rounded-full hover:bg-slate-200/70 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* MODAL FORM BODY */}
-            <div className="p-5 sm:p-6 space-y-3.5 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-zinc-700 flex-1">
-              {/* SUMMARY INFO CARD */}
-              <div className="bg-slate-50 dark:bg-zinc-800/70 p-3 sm:p-3.5 rounded-2xl border border-slate-200/80 dark:border-zinc-700 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center flex-shrink-0">
-                    <Building2 size={16} />
-                  </div>
-                  <div className="min-w-0">
-                    <span className="text-slate-400 dark:text-zinc-500 block text-[10px] uppercase font-semibold">Proyek yang Diedit</span>
-                    <span className="font-bold text-slate-800 dark:text-zinc-100 text-xs sm:text-sm truncate block">{projectToEdit?.name || '-'}</span>
-                  </div>
-                </div>
-                <div className="text-right flex-shrink-0">
-                  <span className="text-slate-400 dark:text-zinc-500 block text-[10px] uppercase font-semibold">Alokasi</span>
-                  <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#c28e62]/10 text-[#c28e62] border border-[#c28e62]/30 inline-block">
-                    {projectToEdit?.count || 0} Tag
-                  </span>
-                </div>
-              </div>
-              
-              {/* ROW 1: NAMA PROYEK */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                  Nama Proyek <span className="text-rose-500">*</span>
-                </label>
-                <input 
-                  type="text" 
-                  value={editProjectForm.name} 
-                  onChange={(e) => setEditProjectForm({ ...editProjectForm, name: e.target.value })}
-                  placeholder="Contoh: RSUD Kediri / RS Islam Surabaya"
-                  className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full px-5 py-2.5 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 outline-none font-medium transition-all" 
-                />
-              </div>
-
-              {/* ROW 2: SPESIFIKASI MATERIAL & KODE + TYPE */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                    Spesifikasi Material
-                  </label>
-                  <input 
-                    type="text" 
-                    value={editProjectForm.specs} 
-                    onChange={(e) => setEditProjectForm({ ...editProjectForm, specs: e.target.value })}
-                    placeholder="Contoh: Phenolic Board 12mm Standard"
-                    className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full px-5 py-2.5 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 outline-none font-medium transition-all" 
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                    Kode + Type
-                  </label>
-                  <input 
-                    type="text" 
-                    value={editProjectForm.codeType} 
-                    onChange={(e) => setEditProjectForm({ ...editProjectForm, codeType: e.target.value })}
-                    placeholder="Contoh: SUMAS-CUB-2026"
-                    className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full px-5 py-2.5 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 outline-none font-medium transition-all" 
-                  />
-                </div>
-              </div>
-
-              {/* ROW 3: GARANSI PEMASANGAN & KODE PRODUKSI */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                    Garansi Pemasangan
-                  </label>
-                  <input 
-                    type="text" 
-                    value={editProjectForm.warranty} 
-                    onChange={(e) => setEditProjectForm({ ...editProjectForm, warranty: e.target.value })}
-                    placeholder="Contoh: 5 Tahun / 10 Tahun"
-                    className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full px-5 py-2.5 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 outline-none font-medium transition-all" 
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                    Kode Produksi
-                  </label>
-                  <input 
-                    type="text" 
-                    value={editProjectForm.prodCode} 
-                    onChange={(e) => setEditProjectForm({ ...editProjectForm, prodCode: e.target.value })}
-                    placeholder="Contoh: PRD-SBY-002"
-                    className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full px-5 py-2.5 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 outline-none font-medium transition-all" 
-                  />
-                </div>
-              </div>
-
-              {/* ROW 4: CATATAN TAMBAHAN & ALASAN PERUBAHAN (SIDE-BY-SIDE RAPI) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1">
-                    Catatan Tambahan Proyek
-                  </label>
-                  <textarea 
-                    rows={2}
-                    value={editProjectForm.note} 
-                    onChange={(e) => setEditProjectForm({ ...editProjectForm, note: e.target.value })}
-                    placeholder="Contoh: Gedung Rawat Inap Baru Lt 4, PIC Pak Rahmat..."
-                    className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-2xl px-4 py-3 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 outline-none font-medium transition-all resize-none" 
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-amber-700 dark:text-amber-400 mb-1 flex items-center gap-1">
-                    <AlertCircle size={13} className="text-amber-500" />
-                    <span>Alasan Perubahan <span className="text-rose-500">*</span></span>
-                  </label>
-                  <textarea 
-                    rows={2}
-                    placeholder="Jelaskan alasan perubahan untuk audit log..."
-                    value={editProjectForm.reason}
-                    onChange={(e) => setEditProjectForm({ ...editProjectForm, reason: e.target.value })}
-                    className="w-full bg-amber-50/20 dark:bg-amber-950/20 border border-amber-300/80 dark:border-amber-900/50 rounded-2xl px-4 py-3 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 outline-none resize-none font-medium placeholder:font-normal transition-all"
-                  />
-                </div>
-              </div>
-
-              {editProjectError && (
-                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-600 dark:text-rose-400 flex items-center gap-2">
-                  <AlertCircle size={14} className="flex-shrink-0" />
-                  <span>{editProjectError}</span>
-                </div>
-              )}
-            </div>
-
-            {/* MODAL FOOTER */}
-            <div className="px-5 sm:px-6 py-3.5 bg-slate-50 dark:bg-zinc-800/90 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row items-center justify-between gap-2.5 flex-shrink-0">
-              <div className="text-[11px] text-slate-400 dark:text-zinc-500 flex items-center gap-1.5 self-start sm:self-auto">
-                {!editProjectForm.reason.trim() ? (
-                  <span className="text-amber-600 dark:text-amber-400 font-medium flex items-center gap-1">
-                    <AlertCircle size={12} />
-                    <span>Mohon isi Alasan Perubahan</span>
-                  </span>
-                ) : (
-                  <span className="text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
-                    <CheckCircle2 size={12} />
-                    <span>Data lengkap &amp; siap disimpan</span>
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
-                <button 
-                  type="button"
-                  onClick={() => setIsEditProjectModalOpen(false)} 
-                  className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-                >
-                  Batal
-                </button>
-                <button 
-                  type="button"
-                  onClick={handleSaveEditProject}
-                  disabled={!editProjectForm.name.trim() || !editProjectForm.reason.trim()}
-                  className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-                >
-                  Simpan Perubahan
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {isEditProjectModalOpen && renderProjectFormModal({
+        mode: 'edit',
+        onClose: () => setIsEditProjectModalOpen(false),
+        onSubmit: handleSaveEditProject,
+        zIndexClass: 'z-[10006]',
+        summaryLabel: 'Proyek yang Diedit',
+        summaryTitle: projectToEdit?.name || '-',
+        tagCountText: `${projectToEdit?.count || 0} Tag`,
+        batchCode: activeBatch?.batchId,
+        projectName: editProjectForm.name,
+        onProjectNameChange: (val) => setEditProjectForm({ ...editProjectForm, name: val }),
+        specsRequired: false,
+        values: editProjectForm,
+        onChangeValues: (patch) => setEditProjectForm({ ...editProjectForm, ...patch }),
+        reasonValue: editProjectForm.reason,
+        onReasonChange: (val) => setEditProjectForm({ ...editProjectForm, reason: val }),
+        errorText: editProjectError,
+        validationHint: !editProjectForm.name.trim()
+          ? { ok: false, text: 'Mohon isi Nama Proyek' }
+          : !editProjectForm.reason.trim()
+            ? { ok: false, text: 'Mohon isi Alasan Perubahan' }
+            : { ok: true, text: 'Data lengkap & siap disimpan' },
+        isSubmitDisabled: !editProjectForm.name.trim() || !editProjectForm.reason.trim(),
+        submitLabel: 'Simpan Perubahan',
+      })}
 
       {/* MODAL KONFIRMASI LEPAS ALOKASI PROYEK */}
       {deallocatingProject && (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) setDeallocatingProject(null); }}
-          className="fixed inset-0 bg-black/65 z-[10010] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/65 dark:bg-black/80 z-[10010] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-md overflow-hidden border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200 p-5 sm:p-6 text-center">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-md overflow-hidden border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200 p-5 sm:p-6 text-center">
+            <ModalCloseButton onClick={() => setDeallocatingProject(null)} />
             <div className="w-12 h-12 rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 mx-auto flex items-center justify-center mb-4">
               <RotateCcw size={22} />
             </div>
@@ -8970,184 +9927,68 @@ export default function App() {
             <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400 mb-6 leading-relaxed">
               Anda akan melepas alokasi <span className="font-bold text-slate-800 dark:text-zinc-200">{deallocatingProject.count} tag</span> dari proyek <span className="font-bold text-[#c28e62]">"{deallocatingProject.name}"</span> dan mengembalikan status seluruh tag tersebut menjadi <span className="font-bold text-emerald-600">Tersedia</span>.
             </p>
-            <div className="flex items-center justify-center gap-3">
-              <button
-                type="button"
+            <div className="flex items-center justify-center gap-2.5">
+              <ModalButton
+                variant="secondary"
+                layout="equal"
+                disabled={busyBatchAction === 'deallocate'}
                 onClick={() => setDeallocatingProject(null)}
-                className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
               >
                 Batal
-              </button>
-              <button
-                type="button"
-                disabled={busyBatchAction === 'deallocate'}
+              </ModalButton>
+              <ModalButton
+                variant="danger"
+                layout="equal"
+                isLoading={busyBatchAction === 'deallocate'}
                 onClick={async () => {
                   const projName = deallocatingProject.name;
                   setDeallocatingProject(null);
                   await handleDeallocateProject(projName);
                 }}
-                className="w-full sm:w-auto h-10 px-5 rounded-full bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
               >
-                {busyBatchAction === 'deallocate' ? 'Memproses...' : 'Ya, Lepas Alokasi'}
-              </button>
+                <span>{busyBatchAction === 'deallocate' ? 'Memproses...' : 'Ya, Lepas Alokasi'}</span>
+              </ModalButton>
             </div>
           </div>
         </div>
       )}
 
       {/* MODAL ALOKASI PROYEK (MUNCUL DI ATAS MODAL DETAIL) */}
-      {isAllocateModalOpen && (
-        <div 
-          onClick={(e) => { if (e.target === e.currentTarget) setIsAllocateModalOpen(false); }}
-          className="fixed inset-0 bg-black/60 z-[10005] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
-        >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200">
-            {/* MODAL HEADER */}
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center font-bold">
-                  <Building2 size={19} />
-                </div>
-                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
-                  Alokasikan Tag ke Proyek
-                </h3>
-              </div>
-              <button 
-                onClick={() => setIsAllocateModalOpen(false)} 
-                data-tooltip="Tutup" data-tooltip-shortcut="Esc" data-tooltip-pos="bottom" 
-                className="text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-200 p-1.5 rounded-full hover:bg-slate-200/70 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            
-            {/* MODAL FORM BODY */}
-            <div className="p-5 sm:p-6 space-y-4 sm:space-y-4.5 overflow-y-auto flex-1">
-              <div className="p-3.5 sm:p-4 rounded-2xl bg-[#fcf7f3] dark:bg-[#c28e62]/10 border border-[#c28e62]/30 flex items-center justify-between gap-3 text-xs sm:text-sm">
-                <div>
-                  <span className="text-slate-600 dark:text-zinc-400 text-xs">Total Tag Terpilih:</span>
-                  <div className="font-bold text-[#c28e62] text-base sm:text-lg">
-                    {selectedTagsToAllocate.length} Tag Fisik
-                  </div>
-                </div>
-                <div className="text-right">
-                  <span className="text-slate-400 dark:text-zinc-500 text-[11px] block">Batch ID Sumber:</span>
-                  <span className="font-mono font-bold text-slate-700 dark:text-zinc-200 text-xs">
-                    {activeBatch?.batchId}
-                  </span>
-                </div>
-              </div>
-              
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1.5">
-                    Nama Proyek <span className="text-rose-500">*</span>
-                  </label>
-                  <input 
-                    type="text" 
-                    placeholder="Contoh: RSUD Kediri, Hotel Aston" 
-                    value={allocationForm.project}
-                    onChange={(e) => setAllocationForm({...allocationForm, project: e.target.value})}
-                    className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full px-5 py-2.5 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 outline-none font-medium transition-all" 
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1.5">
-                    Spesifikasi Material <span className="text-rose-500">*</span>
-                  </label>
-                  <input 
-                    type="text" 
-                    placeholder="Contoh: Phenolic Board 12mm" 
-                    value={allocationForm.specs}
-                    onChange={(e) => setAllocationForm({...allocationForm, specs: e.target.value})}
-                    className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full px-5 py-2.5 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 outline-none font-medium transition-all" 
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1.5">
-                    Kode + Type
-                  </label>
-                  <input 
-                    type="text" 
-                    placeholder="Contoh: PVC-12mm-T2" 
-                    value={allocationForm.codeType}
-                    onChange={(e) => setAllocationForm({...allocationForm, codeType: e.target.value})}
-                    className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full px-5 py-2.5 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 outline-none font-medium transition-all" 
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1.5">
-                    Masa Garansi
-                  </label>
-                  <input 
-                    type="text" 
-                    placeholder="Contoh: 1 Tahun Pemasangan" 
-                    value={allocationForm.warranty}
-                    onChange={(e) => setAllocationForm({...allocationForm, warranty: e.target.value})}
-                    className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full px-5 py-2.5 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 outline-none font-medium transition-all" 
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1.5">
-                    No. Kode Produksi
-                  </label>
-                  <input 
-                    type="text" 
-                    placeholder="Contoh: PRD-2026-10-A" 
-                    value={allocationForm.prodCode}
-                    onChange={(e) => setAllocationForm({...allocationForm, prodCode: e.target.value})}
-                    className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full px-5 py-2.5 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 outline-none font-medium transition-all" 
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 dark:text-zinc-300 mb-1.5">
-                    Catatan / Note Khusus
-                  </label>
-                  <input 
-                    type="text" 
-                    placeholder="Catatan pengerjaan lapangan..." 
-                    value={allocationForm.note}
-                    onChange={(e) => setAllocationForm({...allocationForm, note: e.target.value})}
-                    className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full px-5 py-2.5 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 outline-none font-medium transition-all" 
-                  />
-                </div>
-              </div>
-            </div>
-            
-            {/* MODAL FOOTER */}
-            <div className="px-5 sm:px-6 py-4 bg-slate-50/90 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-end flex-shrink-0">
-              <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
-                <button 
-                  type="button"
-                  onClick={() => setIsAllocateModalOpen(false)} 
-                  className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-                >
-                  Batal
-                </button>
-                <button 
-                  type="button"
-                  onClick={handleSaveAllocation}
-                  disabled={!allocationForm.project || !allocationForm.specs || busyBatchAction === 'allocate'}
-                  className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-                >
-                  <span>{busyBatchAction === 'allocate' ? 'Menyimpan...' : 'Simpan & Alokasikan'}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {isAllocateModalOpen && renderProjectFormModal({
+        mode: 'create',
+        onClose: () => setIsAllocateModalOpen(false),
+        onSubmit: handleSaveAllocation,
+        zIndexClass: 'z-[10005]',
+        summaryLabel: 'Batch ID Sumber',
+        summaryTitle: activeBatch?.batchId || '-',
+        tagCountText: `${selectedTagsToAllocate.length} Tag Terpilih`,
+        projectName: allocationForm.project,
+        onProjectNameChange: (val) => setAllocationForm({ ...allocationForm, project: val }),
+        specsRequired: true,
+        values: allocationForm,
+        onChangeValues: (patch) => setAllocationForm({ ...allocationForm, ...patch }),
+        validationHint: !allocationForm.project.trim() || !allocationForm.specs.trim()
+          ? { ok: false, text: 'Mohon isi Nama Proyek & Spesifikasi Material' }
+          : { ok: true, text: 'Data alokasi siap disimpan' },
+        isSubmitDisabled: !allocationForm.project.trim() || !allocationForm.specs.trim() || busyBatchAction === 'allocate',
+        submitLabel: busyBatchAction === 'allocate' ? 'Menyimpan...' : 'Simpan & Alokasikan',
+      })}
 
       {/* MODAL DETAIL TAG & RIWAYAT */}
       {isDetailModalOpen && (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) { closeDetailModal(); } }}
-          className="fixed inset-0 bg-black/50 z-[10000] flex items-center justify-center p-2 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/50 dark:bg-black/75 z-[10000] flex items-center justify-center p-2 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-4xl lg:max-w-5xl overflow-hidden flex flex-col max-h-[90dvh] border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-4xl lg:max-w-5xl overflow-hidden flex flex-col max-h-[90dvh] border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200">
+            <ModalCloseButton
+              onClick={closeDetailModal}
+              ariaLabel="Tutup modal detail batch"
+              positionClassName="top-3.5 right-3.5 sm:top-4 sm:right-5"
+            />
             
             <div className="pt-3.5 sm:pt-4 px-4 sm:px-6 border-b border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 flex-shrink-0">
-              <div className="flex items-center justify-between mb-3.5 sm:mb-4 gap-2">
+              <div className="flex items-center justify-between mb-3.5 sm:mb-4 gap-2 pr-11 sm:pr-12">
                 <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap min-w-0">
                   <Layers size={18} className="text-[#c28e62] shrink-0" />
                   <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">Detail Batch ID</h3>
@@ -9176,17 +10017,6 @@ export default function App() {
                         <span>Aktif</span>
                       </span>
                     )}
-                  </button>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button 
-                    type="button"
-                    aria-label="Tutup modal detail batch"
-                    onClick={closeDetailModal} 
-                    data-tooltip="Tutup" data-tooltip-shortcut="Esc" data-tooltip-pos="bottom" 
-                    className="text-slate-400 dark:text-zinc-500 hover:text-slate-600 dark:hover:text-zinc-300 bg-white dark:bg-zinc-900 rounded-full p-2 border border-slate-200 dark:border-zinc-600 cursor-pointer"
-                  >
-                    <X size={16} />
                   </button>
                 </div>
               </div>
@@ -9326,70 +10156,53 @@ export default function App() {
                       </button>
                     )}
                   </div>
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 flex-shrink-0">
-                    <div className="relative flex-1">
-                      <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
-                      <input 
-                        type="text" 
-                        placeholder={isB2BBatch(activeBatch) ? "Cari Digit PIN, No. Tag, atau Nama Proyek..." : "Cari Digit PIN atau No. Tag..."} 
-                        value={tagSearch}
-                        onChange={(e) => handleTagSearchChange(e.target.value)}
-                        className="w-full pl-10 pr-9 py-2 bg-slate-50 dark:bg-zinc-800 border border-slate-300 dark:border-zinc-600 rounded-full text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-[#c28e62]/20 focus:border-[#c28e62] dark:focus:border-[#c28e62] transition-all"
-                      />
-                      {tagSearch && (
-                        <button
-                          type="button"
-                          onClick={() => handleTagSearchChange('')}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 cursor-pointer"
-                        >
-                          <X size={14} />
-                        </button>
-                      )}
-                    </div>
-                    {(tagSearch || tagProjectFilter !== 'all') && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTagSearch('');
-                          setTagProjectFilter('all');
-                          if (activeBatch) loadBatchDetailData(activeBatch.id, 1, '', 'all');
-                        }}
-                        className="text-xs text-[#c28e62] hover:underline font-semibold cursor-pointer whitespace-nowrap self-center"
-                      >
-                        Reset Filter
-                      </button>
-                    )}
-                  </div>
+                  {renderDetailTabSearchBar({
+                    value: tagSearch,
+                    onChange: handleTagSearchChange,
+                    onClear: () => handleTagSearchChange(''),
+                    placeholder: isB2BBatch(activeBatch)
+                      ? 'Cari Digit PIN, No. Tag, atau Nama Proyek...'
+                      : 'Cari Digit PIN atau No. Tag...',
+                    showReset: Boolean(tagSearch || tagProjectFilter !== 'all'),
+                    onReset: () => {
+                      setTagSearch('');
+                      setTagProjectFilter('all');
+                      if (activeBatch) loadBatchDetailData(activeBatch.id, 1, '', 'all');
+                    },
+                  })}
 
                   {/* FILTER PILLS STATUS TAG */}
                     <div className="flex items-center gap-1.5 overflow-x-auto pb-2.5 mb-2 flex-shrink-0">
-                      <span className="text-xs text-slate-400 font-medium whitespace-nowrap mr-1">Filter:</span>
+                      <span className="text-xs text-slate-500 dark:text-zinc-400 font-medium whitespace-nowrap mr-1">Filter:</span>
                       <button
+                        type="button"
                         onClick={() => handleTagFilterChange('all')}
-                        className={`px-3 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                        className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
                           tagProjectFilter === 'all'
-                            ? 'bg-[#c28e62] text-white'
-                            : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700'
+                            ? 'bg-[#c28e62] border-[#c28e62] text-white'
+                            : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:bg-slate-200 dark:hover:bg-zinc-700'
                         }`}
                       >
                         Semua ({tagsTotalCount})
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleTagFilterChange('available')}
-                        className={`px-3 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                        className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
                           tagProjectFilter === 'available'
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60 hover:bg-emerald-100'
+                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
                         }`}
                       >
                         {isB2BBatch(activeBatch) ? 'Tersedia' : 'Siap Edar'} ({tagsAvailableCount})
                       </button>
                       <button
+                        type="button"
                         onClick={() => handleTagFilterChange('used')}
-                        className={`px-3 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                        className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
                           tagProjectFilter === 'used'
-                            ? 'bg-zinc-700 text-white'
-                            : 'bg-slate-100 dark:bg-zinc-800 text-slate-600 dark:text-zinc-400 hover:bg-slate-200'
+                            ? 'bg-slate-700 dark:bg-zinc-600 border-slate-700 dark:border-zinc-500 text-white'
+                            : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:bg-slate-200 dark:hover:bg-zinc-700'
                         }`}
                       >
                         {isB2BBatch(activeBatch) ? 'Teralokasi' : 'Terverifikasi'} ({tagsUsedCount})
@@ -9397,11 +10210,12 @@ export default function App() {
                       {isB2BBatch(activeBatch) && activeBatchProjects.map((p: any) => (
                         <button
                           key={p.name}
+                          type="button"
                           onClick={() => handleTagFilterChange(p.name)}
-                          className={`px-3 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                          className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
                             tagProjectFilter === p.name
-                              ? 'bg-[#c28e62] text-white'
-                              : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700 hover:bg-slate-200'
+                              ? 'bg-[#c28e62] border-[#c28e62] text-white'
+                              : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border-slate-200 dark:border-zinc-700 hover:bg-slate-200 dark:hover:bg-zinc-700'
                           }`}
                         >
                           {p.name} ({p.count})
@@ -9456,92 +10270,36 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* KONTROL TAG KHUSUS B2B VS RETAIL */}
-                  {isB2BBatch(activeBatch) ? (
-                    <>
-                      {/* QUICK SELECTION BAR / ALLOCATED STATUS (KHUSUS B2B) */}
-                      {canAllocateBatch && activeBatch?.status !== 'Disuspend' && (
-                        availableCount > 0 ? (
-                          <div className="bg-[#fcf7f3] dark:bg-zinc-800/60 border border-[#c28e62]/30 rounded-xl px-3 py-2 mb-3 flex flex-wrap items-center justify-between gap-2 flex-shrink-0 text-xs">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-slate-600 dark:text-zinc-400 font-semibold">Pilih Cepat:</span>
-                              {[5, 10, 20].filter(qty => qty <= availableCount).map(qty => (
-                                <button
-                                  key={qty}
-                                  onClick={() => handleQuickSelectAvailable(qty)}
-                                  className="px-3 py-1 bg-white dark:bg-zinc-800 hover:bg-[#c28e62] hover:text-white text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-zinc-700 rounded-full font-medium transition-colors cursor-pointer"
-                                >
-                                  +{qty} Tag
-                                </button>
-                              ))}
-                              <button
-                                onClick={() => handleQuickSelectAvailable(-1)}
-                                className="px-3 py-1 bg-white dark:bg-zinc-800 hover:bg-[#c28e62] hover:text-white text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-zinc-700 rounded-full font-medium transition-colors cursor-pointer"
-                              >
-                                Pilih Semua ({availableCount})
-                              </button>
-                            </div>
+                  {/* STATUS SELEKSI AKTIF / LOCK NOTICE (TANPA PILIH CEPAT) */}
+                  {renderTagSelectionBanner('tags')}
 
-                            {selectedTagsToAllocate.length > 0 && (
-                              <button
-                                onClick={() => setSelectedTagsToAllocate([])}
-                                className="text-rose-600 dark:text-rose-400 hover:underline font-medium cursor-pointer"
-                              >
-                                Batal Pilih ({selectedTagsToAllocate.length})
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          <div className="bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 rounded-xl px-3.5 py-2.5 mb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                            <div className="flex items-center gap-2 text-amber-900 dark:text-amber-300">
-                              <CheckCircle2 size={16} className="text-amber-600 dark:text-amber-400 flex-shrink-0" />
-                              <span><strong>Semua Tag Telah Teralokasi:</strong> Seluruh {currentTags.length} PIN pada batch ini sudah dialokasikan ke proyek. PIN abu-abu tidak dapat dipilih ulang agar tidak terjadi duplikasi tag fisik di lapangan.</span>
-                            </div>
-                            <button 
-                              onClick={() => setActiveTab('projects')} 
-                              className="text-xs font-semibold text-[#c28e62] hover:underline whitespace-nowrap self-start sm:self-auto cursor-pointer"
-                            >
-                              Kelola di Tab Proyek →
-                            </button>
-                          </div>
-                        )
-                      )}
-                      
-                      {/* LEGENDA STATUS TAG B2B */}
-                      <div className="flex items-center gap-4 text-xs font-semibold mb-2.5 px-1 flex-wrap">
-                        <div className="flex items-center gap-1.5">
-                          <div className="w-3.5 h-3.5 rounded border border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 dark:border-emerald-400"></div>
-                          <span className="text-emerald-700 dark:text-emerald-300 font-bold">Tersedia</span>
+                  {/* LEGENDA STATUS TAG (3 STATUS SEDERHANA + CHECKMARK TERPILIH) */}
+                  <div className="flex items-center gap-4 text-xs font-semibold mb-2.5 px-1 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-3.5 h-3.5 rounded border border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 dark:border-emerald-400"></div>
+                      <span className="text-emerald-700 dark:text-emerald-300 font-bold">
+                        {isB2BBatch(activeBatch) ? 'Tersedia' : 'Siap Edar'}
+                      </span>
+                    </div>
+                    {(isB2BBatch(activeBatch) || canDeleteBatch) && (
+                      <div className="flex items-center gap-1.5">
+                        <div className="w-3.5 h-3.5 rounded border border-[#b07d53] bg-[#c28e62] text-white flex items-center justify-center">
+                          <Check size={9} strokeWidth={3} />
                         </div>
-                        <div className="flex items-center gap-1.5">
-                          <div className="w-3.5 h-3.5 rounded border border-[#b07d53] dark:border-amber-400 bg-[#c28e62]"></div>
-                          <span className="text-[#c28e62] dark:text-amber-300 font-bold">Dipilih</span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <div className="w-3.5 h-3.5 rounded border border-slate-300 dark:border-zinc-800 bg-slate-200/90 dark:bg-zinc-950/90"></div>
-                          <span className="text-slate-400 dark:text-zinc-500 font-medium">Teralokasi</span>
-                        </div>
+                        <span className="text-[#c28e62] dark:text-[#d4a379] font-bold">Dipilih</span>
                       </div>
-                    </>
-                  ) : (
-                    <>
-                      {/* LEGENDA STATUS TAG RETAIL */}
-                      <div className="flex items-center gap-4 text-xs font-semibold mb-2.5 px-1 flex-wrap">
-                        <div className="flex items-center gap-1.5">
-                          <div className="w-3.5 h-3.5 rounded border border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 dark:border-emerald-400"></div>
-                          <span className="text-emerald-700 dark:text-emerald-300 font-bold">Siap Edar</span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <div className="w-3.5 h-3.5 rounded border border-slate-300 dark:border-zinc-800 bg-slate-200/90 dark:bg-zinc-950/90"></div>
-                          <span className="text-slate-400 dark:text-zinc-500 font-medium">Terverifikasi</span>
-                        </div>
-                      </div>
-                    </>
-                  )}
+                    )}
+                    <div className="flex items-center gap-1.5">
+                      <div className="w-3.5 h-3.5 rounded border border-slate-300 dark:border-zinc-700 bg-slate-200/90 dark:bg-zinc-900"></div>
+                      <span className="text-slate-500 dark:text-zinc-400 font-medium">
+                        {isB2BBatch(activeBatch) ? 'Teralokasi' : 'Terverifikasi'}
+                      </span>
+                    </div>
+                  </div>
 
                   {/* GRID PIN TAG PAS 8 KOLOM (SIMETRIS & IMBANG KIRI-KANAN) */}
                   <div 
-                    className="border border-slate-200 dark:border-zinc-700/80 rounded-2xl bg-slate-50/60 dark:bg-zinc-900/60 p-3 sm:p-4 relative transition-all flex-shrink-0 w-full overflow-x-hidden"
+                    className="border border-slate-200 dark:border-zinc-700/80 rounded-2xl bg-slate-50/60 dark:bg-zinc-900/60 p-2.5 sm:p-3 relative transition-all flex-shrink-0 w-full overflow-x-hidden"
                     style={{
                       maxHeight: filteredTags.length <= 16 ? 'none' : '480px',
                       overflowY: filteredTags.length <= 16 ? 'hidden' : 'auto',
@@ -9555,24 +10313,42 @@ export default function App() {
                         <span>Memuat data tag dari database...</span>
                       </div>
                     ) : filteredTags.length > 0 ? (
-                      <div className="grid grid-cols-2 min-[420px]:grid-cols-3 sm:grid-cols-6 lg:grid-cols-8 gap-2 sm:gap-2.5 w-full">
+                      <div className="grid grid-cols-2 min-[420px]:grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-1.5 sm:gap-2 w-full">
                         {filteredTags.map((tag) => {
-                          const isAvailable = tag.status === 'Tersedia';
-                          const isSelected = selectedTagsToAllocate.includes(tag.id);
+                          const isAvailable = tag.status === 'Tersedia' && !tag.project;
                           const isB2B = isB2BBatch(activeBatch);
-                          const canAllocate = isB2B && canAllocateBatch;
-                          const isInteractive = canAllocate && activeBatch?.status !== 'Disuspend' && isAvailable;
+                          const isB2BAllocated = isB2B && tag.status === 'Telah Digunakan' && Boolean(tag.project);
+                          const isSelected = selectedTagsToAllocate.includes(tag.id);
+
+                          const canSelectAlloc = isB2B && canAllocateBatch && activeBatch?.status !== 'Disuspend';
+                          const allowAvailClick = isAvailable && (canSelectAlloc || canDeleteBatch);
+                          const allowAllocatedClick = isB2BAllocated && (canAllocateBatch || canDeleteBatch);
+
+                          const lockedByOtherKind =
+                            (selectedTagKind === 'available' && !isAvailable) ||
+                            (selectedTagKind === 'allocated' && !isB2BAllocated);
+
+                          const isInteractive = !lockedByOtherKind && (allowAvailClick || allowAllocatedClick);
 
                           return (
-                            <div 
+                            <TagGridTile
                               key={tag.id}
+                              pin={tag.pin}
+                              tagNumber={tag.tagNumber}
+                              isSelected={isSelected}
+                              isAvailable={isAvailable}
+                              isAllocated={isB2BAllocated}
+                              isInteractive={isInteractive}
+                              isDimmed={lockedByOtherKind}
+                              pinTextClass={getTagTilePinTextClass(tag.pin)}
+                              idTextClass={getTagTileIdTextClass(tag.tagNumber)}
                               onClick={(e) => {
                                 if (isInteractive) {
                                   if (isFinePointerDevice()) {
                                     const rect = e.currentTarget.getBoundingClientRect();
                                     setHoveredTagInfo({ tag, rect });
                                   }
-                                  toggleTagSelection(tag.id);
+                                  toggleTagSelection(tag);
                                 }
                               }}
                               onMouseEnter={(e) => {
@@ -9581,21 +10357,7 @@ export default function App() {
                                 setHoveredTagInfo({ tag, rect });
                               }}
                               onMouseLeave={() => setHoveredTagInfo(null)}
-                              className={`
-                                relative flex flex-col items-center justify-center py-2 px-1 rounded-xl border text-center font-mono select-none transition-all w-full
-                                ${isInteractive ? 'cursor-pointer hover:-translate-y-0.5' : 'cursor-default'}
-                                ${
-                                  !isAvailable 
-                                    ? 'bg-slate-200/90 dark:bg-zinc-950/90 border-slate-300/80 dark:border-zinc-800 text-slate-400 dark:text-zinc-600 opacity-70' 
-                                    : isSelected
-                                      ? 'bg-[#c28e62] dark:bg-[#c28e62] border-[#b07d53] dark:border-amber-400 text-white scale-[1.02] z-10' 
-                                      : 'bg-emerald-50/70 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-500/60 text-emerald-800 dark:text-emerald-300 hover:border-emerald-500 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/60'
-                                }
-                              `}
-                            >
-                              <span className="font-kode-mono font-bold text-xs sm:text-sm tracking-normal truncate w-full">{tag.pin}</span>
-                              <span className={`text-[10px] font-mono font-medium truncate w-full mt-0.5 ${isSelected ? 'text-white/80' : 'text-slate-400 dark:text-zinc-500'}`}>{tag.tagNumber}</span>
-                            </div>
+                            />
                           );
                         })}
                       </div>
@@ -9686,10 +10448,53 @@ export default function App() {
               )}
 
               {/* TAB 2: RINGKASAN PROYEK */}
-              {activeTab === 'projects' && (
-                <div className="flex-1 overflow-y-auto pr-1.5 space-y-2.5">
-                  {activeBatchProjects.length > 0 ? (
-                    activeBatchProjects.map((proj: any, idx: number) => (
+              {activeTab === 'projects' && (() => {
+                const projectQuery = projectTabSearch.trim().toLowerCase();
+                const filteredProjects = projectQuery
+                  ? activeBatchProjects.filter((proj: any) => {
+                      const fields = [
+                        proj.name,
+                        proj.specs,
+                        proj.codeType,
+                        proj.prodCode,
+                        proj.warranty,
+                        proj.note,
+                        proj.date,
+                      ];
+                      if (fields.some((f) => String(f || '').toLowerCase().includes(projectQuery))) {
+                        return true;
+                      }
+                      if (
+                        Array.isArray(proj.tagNumbers) &&
+                        proj.tagNumbers.some((t: string) => String(t || '').toLowerCase().includes(projectQuery))
+                      ) {
+                        return true;
+                      }
+                      return Array.isArray(proj.allocatedTags)
+                        ? proj.allocatedTags.some((t: any) =>
+                            [t?.pin, t?.tagNumber].some((v) => String(v || '').toLowerCase().includes(projectQuery))
+                          )
+                        : false;
+                    })
+                  : activeBatchProjects;
+
+                return (
+                  <div className="flex flex-col flex-1 min-h-0 space-y-2.5">
+                    {renderDetailTabSearchBar({
+                      value: projectTabSearch,
+                      onChange: setProjectTabSearch,
+                      onClear: () => setProjectTabSearch(''),
+                      placeholder: 'Cari Nama Proyek, Material, Kode/Type, Garansi, atau PIN/No. Tag...',
+                    })}
+
+                    {renderTagSelectionBanner('projects')}
+
+                    <div
+                      className="flex-1 overflow-y-auto pr-1.5 space-y-2.5"
+                      onScroll={() => setHoveredTagInfo(null)}
+                    >
+                      {filteredProjects.length > 0 ? (
+                        filteredProjects.map((proj: any, idx: number) => (
                       <div
                         key={proj.name || idx}
                         className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 hover:border-[#c28e62]/40 rounded-xl px-4 py-3.5 transition-colors"
@@ -9734,194 +10539,383 @@ export default function App() {
                             <span className="block text-[10px] font-medium uppercase tracking-wide text-slate-400 dark:text-zinc-500">
                               Garansi
                             </span>
-                            <span className="font-semibold text-slate-700 dark:text-zinc-200 break-words">
-                              {proj.warranty || '-'}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-slate-700 dark:text-zinc-200 break-words">
+                                {proj.warranty || '-'}
+                              </span>
+                              {proj.warrantyEndDate && (() => {
+                                const wStatus = evaluateWarrantyStatus(proj.warrantyEndDate);
+                                if (wStatus.status === 'none') return null;
+                                const pillCls =
+                                  wStatus.status === 'expired'
+                                    ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800/60'
+                                    : wStatus.status === 'expiring'
+                                    ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800/60'
+                                    : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60';
+                                return (
+                                  <span className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${pillCls}`}>
+                                    {wStatus.label}
+                                  </span>
+                                );
+                              })()}
+                            </div>
+                            {proj.warrantyStartDate && proj.warrantyEndDate && (
+                              <span className="block text-[10px] text-slate-400 dark:text-zinc-500 mt-0.5 tabular-nums">
+                                {formatIsoDateShortId(proj.warrantyStartDate)} – {formatIsoDateShortId(proj.warrantyEndDate)}
+                              </span>
+                            )}
                           </div>
                         </div>
 
-                        {/* Baris 3: Aksi Fungsional Jelas */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 mt-3 pt-2.5 border-t border-slate-100 dark:border-zinc-800/80">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              handleTagFilterChange(proj.name);
-                              setActiveTab('tags');
-                            }}
-                            className="h-8 px-3 rounded-lg bg-[#c28e62]/10 hover:bg-[#c28e62]/20 text-[#c28e62] text-xs font-semibold inline-flex items-center transition-colors cursor-pointer"
-                          >
-                            Lihat Tag →
-                          </button>
-
-                          {canAllocateBatch && (
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => openEditProjectModal(proj)}
-                                className="h-8 px-3 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs font-semibold inline-flex items-center transition-colors cursor-pointer"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setDeallocatingProject(proj)}
-                                className="h-8 px-3 rounded-lg border border-rose-200/80 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 hover:bg-rose-100/80 dark:hover:bg-rose-950/60 text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center transition-colors cursor-pointer"
-                              >
-                                Lepas Alokasi
-                              </button>
-                            </div>
-                          )}
-                        </div>
+                        {/* Baris 2.5: Tag & PIN Teralokasi Langsung di Kartu Proyek (Sama Interaktif Seperti Daftar Tag) */}
+                        {Array.isArray(proj.allocatedTags) &&
+                          proj.allocatedTags.length > 0 && (() => {
+                            const visibleTags = proj.allocatedTags;
+                            const lockedByOtherKind = selectedTagKind === 'available';
+                            const canSelectProjectTag = !lockedByOtherKind && (canAllocateBatch || canDeleteBatch);
+                            return (
+                              <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-zinc-800/80">
+                                <div className="flex items-center justify-between gap-2 mb-2">
+                                  <span className="text-[10px] font-medium uppercase tracking-wide text-slate-400 dark:text-zinc-500">
+                                    Tag Teralokasi ({proj.count})
+                                  </span>
+                                  {(canAllocateBatch || canDeleteBatch) && (
+                                    <span className="text-[11px] text-slate-400 dark:text-zinc-500">
+                                      Klik PIN untuk lepas / hapus
+                                    </span>
+                                  )}
+                                </div>
+                                <div
+                                  onScroll={() => setHoveredTagInfo(null)}
+                                  className={`border border-slate-200 dark:border-zinc-700/80 rounded-2xl bg-slate-50/60 dark:bg-zinc-900/60 p-2.5 sm:p-3 w-full overflow-x-hidden ${
+                                    visibleTags.length > 16 ? 'max-h-60 overflow-y-auto' : ''
+                                  }`}
+                                >
+                                  <div className="grid grid-cols-2 min-[420px]:grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-1.5 sm:gap-2 w-full">
+                                    {visibleTags.map((t: any) => {
+                                      const fullTag = {
+                                        ...t,
+                                        status: 'Telah Digunakan',
+                                        project: proj.name,
+                                        specs: proj.specs,
+                                        codeType: proj.codeType,
+                                        prodCode: proj.prodCode,
+                                        note: proj.note,
+                                        warranty: proj.warranty,
+                                        warrantyStartDate: proj.warrantyStartDate,
+                                        warrantyEndDate: proj.warrantyEndDate,
+                                      };
+                                      const isSelected = Boolean(t.id && selectedTagsToAllocate.includes(t.id));
+                                      const isInteractive = Boolean(t.id && canSelectProjectTag);
+                                      return (
+                                        <TagGridTile
+                                          key={t.id || t.tagNumber}
+                                          pin={t.pin}
+                                          tagNumber={t.tagNumber}
+                                          isSelected={isSelected}
+                                          isAllocated
+                                          isInteractive={isInteractive}
+                                          isDimmed={lockedByOtherKind}
+                                          pinTextClass={getTagTilePinTextClass(t.pin)}
+                                          idTextClass={getTagTileIdTextClass(t.tagNumber)}
+                                          onClick={(e) => {
+                                            if (!isInteractive) return;
+                                            if (isFinePointerDevice()) {
+                                              const rect = e.currentTarget.getBoundingClientRect();
+                                              setHoveredTagInfo({ tag: fullTag, rect });
+                                            }
+                                            toggleTagSelection(fullTag);
+                                          }}
+                                          onMouseEnter={(e) => {
+                                            if (!isFinePointerDevice()) return;
+                                            const rect = e.currentTarget.getBoundingClientRect();
+                                            setHoveredTagInfo({ tag: fullTag, rect });
+                                          }}
+                                          onMouseLeave={() => setHoveredTagInfo(null)}
+                                        />
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })()}
                       </div>
-                    ))
-                  ) : (
-                    <EmptyStatePanel
-                      icon={<Building2 size={22} className="stroke-[1.8]" />}
-                      title="Belum Ada Proyek Teralokasi"
-                      description='Pilih tag di tab "Daftar Tag" untuk mengalokasikannya ke proyek.'
-                    />
-                  )}
-                </div>
-              )}
+                        ))
+                      ) : (
+                        <EmptyStatePanel
+                          icon={<Building2 size={22} className="stroke-[1.8]" />}
+                          isFiltered={Boolean(activeBatchProjects.length > 0 && projectTabSearch.trim())}
+                          title={
+                            activeBatchProjects.length > 0 && projectTabSearch.trim()
+                              ? 'Tidak Ada Proyek yang Cocok'
+                              : 'Belum Ada Proyek Teralokasi'
+                          }
+                          description={
+                            activeBatchProjects.length > 0 && projectTabSearch.trim()
+                              ? `Tidak ditemukan proyek alokasi yang cocok dengan kata kunci "${projectTabSearch}".`
+                              : 'Pilih tag di tab "Daftar Tag" untuk mengalokasikannya ke proyek.'
+                          }
+                          onResetFilter={() => setProjectTabSearch('')}
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* TAB 3: RIWAYAT PERUBAHAN */}
               {activeTab === 'history' && (() => {
                 const batchLogs = auditLogs.filter(log => log.batchId === activeBatch?.batchId);
+                const historyQuery = historyTabSearch.trim().toLowerCase();
+                const filteredBatchLogs = historyQuery
+                  ? batchLogs.filter((log) => {
+                      const meta = getAuditLogPresentation(log);
+                      if (
+                        [log.user, log.timestamp, log.reason, meta.badgeLabel, meta.headline, meta.note].some((v) =>
+                          String(v || '').toLowerCase().includes(historyQuery)
+                        )
+                      ) {
+                        return true;
+                      }
+                      const changesList = Array.isArray(log.changes) ? log.changes : [];
+                      return changesList.some((c: any) =>
+                        [c?.field, c?.old ?? c?.oldValue, c?.new ?? c?.newValue].some((v) =>
+                          String(v || '').toLowerCase().includes(historyQuery)
+                        )
+                      );
+                    })
+                  : batchLogs;
+
                 return (
-                  <div className="flex-1 overflow-y-auto pr-2">
-                    {batchLogs.length > 0 ? (
-                      <ol className="relative pl-5 ml-1.5 my-1 before:content-[''] before:absolute before:left-[4px] before:top-2 before:bottom-2 before:w-px before:bg-slate-200 dark:before:bg-zinc-800">
-                        {batchLogs.map((log, logIdx) => {
-                          const changesList = Array.isArray(log.changes) ? log.changes : [];
-                          const isLatest = logIdx === 0;
-                          return (
-                            <li key={log.id} className="relative pb-5 last:pb-1">
-                              {/* Titik Timeline Minimalis */}
-                              <span
-                                className={`absolute -left-5 top-1.5 w-2.5 h-2.5 rounded-full ring-4 ring-white dark:ring-zinc-900 ${
-                                  isLatest
-                                    ? 'bg-[#c28e62]'
-                                    : 'bg-slate-300 dark:bg-zinc-600'
-                                }`}
-                              />
+                  <div className="flex flex-col flex-1 min-h-0 space-y-2.5">
+                    {renderDetailTabSearchBar({
+                      value: historyTabSearch,
+                      onChange: setHistoryTabSearch,
+                      onClear: () => setHistoryTabSearch(''),
+                      placeholder: 'Cari Nama Pengguna, Keterangan, Waktu, atau Detail Perubahan...',
+                    })}
 
-                              {/* Header: Pelaku & Waktu */}
-                              <div className="flex items-baseline justify-between gap-3">
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100 truncate">
-                                    {log.user}
-                                  </span>
-                                  <NewBadge date={log.timestamp} id={String(log.id)} size="xs" />
-                                </div>
-                                <span className="text-[11px] text-slate-400 dark:text-zinc-500 tabular-nums shrink-0">
-                                  {log.timestamp}
-                                </span>
-                              </div>
+                    <div className="flex-1 overflow-y-auto pr-2">
+                      {filteredBatchLogs.length > 0 ? (
+                        <ol className="relative pl-4 ml-1 my-0.5 space-y-2.5 before:content-[''] before:absolute before:left-[3px] before:top-4 before:bottom-4 before:w-px before:bg-slate-200/80 dark:before:bg-zinc-800">
+                          {filteredBatchLogs.map((log) => {
+                            const changesList = Array.isArray(log.changes) ? log.changes : [];
+                            const isLatest = log === batchLogs[0];
+                            const meta = getAuditLogPresentation(log);
+                            return (
+                              <li key={log.id} className="relative">
+                                {/* Titik Timeline */}
+                                <span
+                                  className={`absolute -left-4 top-3.5 w-2 h-2 rounded-full ring-4 ring-white dark:ring-zinc-900 ${
+                                    isLatest
+                                      ? 'bg-[#c28e62]'
+                                      : 'bg-slate-300 dark:bg-zinc-600'
+                                  }`}
+                                />
 
-                              {/* Keterangan / Alasan */}
-                              {log.reason && (
-                                <p className="mt-0.5 text-xs text-slate-600 dark:text-zinc-300 leading-relaxed">
-                                  {log.reason}
-                                </p>
-                              )}
-
-                              {/* Detail Perubahan Ringkas */}
-                              {changesList.length > 0 && (
-                                <div className="mt-2 space-y-1">
-                                  {changesList.map((change: any, idx: number) => {
-                                    const oldVal = change?.old !== undefined && change?.old !== null ? String(change.old).trim() : '';
-                                    const newVal = change?.new !== undefined && change?.new !== null ? String(change.new).trim() : '-';
-                                    const hasOld = oldVal !== '' && oldVal !== '-';
-                                    return (
-                                      <div
-                                        key={idx}
-                                        className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] leading-snug"
-                                      >
-                                        <span className="font-medium text-slate-400 dark:text-zinc-500 shrink-0">
-                                          {change.field}
+                                <div className="rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900/60 overflow-hidden">
+                                  {/* Bagian Header: Apa, Kapan, Oleh Siapa & Alasan */}
+                                  <div className="px-3 py-2 bg-slate-50/70 dark:bg-zinc-800/40">
+                                    <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-1">
+                                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold leading-none shrink-0 ${meta.badgeClass}`}>
+                                          {meta.badgeLabel}
                                         </span>
-                                        <span className="text-slate-300 dark:text-zinc-700 select-none">·</span>
-                                        <div className="flex flex-wrap items-baseline gap-1.5 min-w-0">
-                                          {hasOld && (
-                                            <>
-                                              <span className="text-rose-500/90 dark:text-rose-400 line-through break-all">
-                                                {oldVal}
-                                              </span>
-                                              <span className="text-slate-400 dark:text-zinc-500 select-none">→</span>
-                                            </>
-                                          )}
-                                          <span className="text-emerald-600 dark:text-emerald-400 font-semibold break-all">
-                                            {newVal}
-                                          </span>
-                                        </div>
+                                        <span className="text-xs font-semibold text-slate-800 dark:text-zinc-100 leading-snug break-words">
+                                          {meta.headline}
+                                        </span>
+                                        <NewBadge date={log.timestamp} id={String(log.id)} size="xs" />
                                       </div>
-                                    );
-                                  })}
+                                      <span className="text-[11px] text-slate-400 dark:text-zinc-500 tabular-nums shrink-0">
+                                        {log.timestamp}
+                                      </span>
+                                    </div>
+
+                                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-snug text-slate-500 dark:text-zinc-400">
+                                      <span>
+                                        Oleh <span className="font-medium text-slate-700 dark:text-zinc-200">{log.user}</span>
+                                      </span>
+                                      {meta.note && (
+                                        <>
+                                          <span className="text-slate-300 dark:text-zinc-700 select-none">•</span>
+                                          <span>
+                                            Alasan: <span className="text-slate-600 dark:text-zinc-300">{meta.note}</span>
+                                          </span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {/* Bagian Rincian: Tabel 2 Kolom Rapi & Sejajar */}
+                                  {changesList.length > 0 && (
+                                    <div className="border-t border-slate-200/70 dark:border-zinc-800 divide-y divide-slate-100 dark:divide-zinc-800/80 text-[11px] leading-snug">
+                                      {changesList.map((change: any, idx: number) => {
+                                        const fieldName = String(change?.field || 'Perubahan');
+                                        const rawOld = change?.old ?? change?.oldValue;
+                                        const rawNew = change?.new ?? change?.newValue;
+                                        const oldVal = rawOld !== undefined && rawOld !== null ? String(rawOld).trim() : '';
+                                        const newVal = rawNew !== undefined && rawNew !== null ? String(rawNew).trim() : '-';
+                                        const hasOld = oldVal !== '' && oldVal !== '-';
+                                        const newValClass = getAuditChangeNewValueClass(meta.tone, fieldName, oldVal, newVal);
+
+                                        return (
+                                          <div
+                                            key={idx}
+                                            className="flex flex-col sm:flex-row sm:items-center"
+                                          >
+                                            <div className="sm:w-36 shrink-0 px-3 pt-1.5 sm:py-1.5 sm:bg-slate-50/40 dark:sm:bg-zinc-900/40 sm:border-r sm:border-slate-100 dark:sm:border-zinc-800/80 text-slate-500 dark:text-zinc-400 font-medium">
+                                              {fieldName}
+                                            </div>
+                                            <div className="px-3 pb-1.5 pt-0.5 sm:py-1.5 flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
+                                              {hasOld && (
+                                                <>
+                                                  <span className="text-slate-600 dark:text-zinc-300 font-medium break-all">
+                                                    {oldVal}
+                                                  </span>
+                                                  <span className="text-slate-300 dark:text-zinc-600 select-none">→</span>
+                                                </>
+                                              )}
+                                              <span className={`font-semibold break-all ${newValClass}`}>
+                                                {newVal}
+                                              </span>
+                                            </div>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
                                 </div>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ol>
-                    ) : (
-                      <EmptyStatePanel
-                        icon={<Clock size={22} className="stroke-[1.8]" />}
-                        title="Belum Ada Riwayat Perubahan"
-                        description="Catatan perubahan batch akan muncul di sini."
-                      />
-                    )}
+                              </li>
+                            );
+                          })}
+                        </ol>
+                      ) : (
+                        <EmptyStatePanel
+                          icon={<Clock size={22} className="stroke-[1.8]" />}
+                          isFiltered={Boolean(batchLogs.length > 0 && historyTabSearch.trim())}
+                          title={
+                            batchLogs.length > 0 && historyTabSearch.trim()
+                              ? 'Tidak Ada Riwayat yang Cocok'
+                              : 'Belum Ada Riwayat Perubahan'
+                          }
+                          description={
+                            batchLogs.length > 0 && historyTabSearch.trim()
+                              ? `Tidak ditemukan catatan perubahan yang cocok dengan kata kunci "${historyTabSearch}".`
+                              : 'Catatan perubahan batch akan muncul di sini.'
+                          }
+                          onResetFilter={() => setHistoryTabSearch('')}
+                        />
+                      )}
+                    </div>
                   </div>
                 );
               })()}
             </div>
             
-            <div className="px-4 sm:px-6 py-3 bg-slate-50/90 dark:bg-zinc-800/90 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row items-center justify-between gap-3 flex-shrink-0">
-              <div className="text-xs sm:text-sm font-medium text-slate-500 dark:text-zinc-400 self-start sm:self-center">
-                {activeTab === 'tags' && selectedTagsToAllocate.length > 0 ? (
-                  <span><span className="font-bold text-[#c28e62]">{selectedTagsToAllocate.length}</span> Tag Terpilih</span>
-                ) : null}
-              </div>
-              <div className="flex items-center gap-2.5 sm:gap-3 w-full sm:w-auto justify-end">
-                <button 
-                  type="button"
-                  onClick={() => { setIsDetailModalOpen(false); setSelectedTagsToAllocate([]); }} 
-                  className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-                >
-                  Tutup
-                </button>
-                {canDownloadBatch && (
-                  <button 
-                    type="button"
-                    onClick={() => {
-                      if (activeBatch) {
-                        openDownloadModal(activeBatch);
-                      }
-                    }}
-                    className={
-                      canAllocateBatch && isB2BBatch(activeBatch) && activeTab === 'tags' && selectedTagsToAllocate.length > 0
-                        ? 'w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95'
-                        : 'w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95'
-                    }
-                    data-tooltip="Unduh Lembar Cetak PDF A3+ / File CSV"
-                    data-tooltip-pos="top"
-                  >
-                    Unduh
-                  </button>
-                )}
-                {canAllocateBatch && isB2BBatch(activeBatch) && activeTab === 'tags' && selectedTagsToAllocate.length > 0 && (
-                  <button 
-                    type="button"
-                    onClick={() => setIsAllocateModalOpen(true)}
-                    className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-                  >
-                    Alokasikan ke Proyek
-                  </button>
-                )}
-              </div>
-            </div>
+            {(() => {
+              const hasAllocatedTabSelection =
+                (activeTab === 'tags' || (activeTab === 'projects' && selectedTagKind === 'allocated')) &&
+                selectedTagsToAllocate.length > 0;
+              const canShowSelectionActions =
+                hasAllocatedTabSelection &&
+                (canDeleteBatch || (canAllocateBatch && (selectedTagKind === 'allocated' || (isB2BBatch(activeBatch) && activeBatch?.status !== 'Disuspend'))));
+
+              if (!canDownloadBatch && !canShowSelectionActions) return null;
+
+              return (
+                <div className="px-4 sm:px-6 py-3 bg-slate-50/90 dark:bg-zinc-800/90 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row items-center justify-between gap-3 flex-shrink-0">
+                  <div className="text-xs sm:text-sm font-medium text-slate-500 dark:text-zinc-400 self-start sm:self-center">
+                    {hasAllocatedTabSelection ? (
+                      <span>
+                        <span className="font-bold text-[#c28e62] dark:text-[#d4a379]">{selectedTagsToAllocate.length}</span>{' '}
+                        {selectedTagKind === 'allocated' ? 'PIN Teralokasi Terpilih' : 'PIN Tersedia Terpilih'}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto justify-end">
+                    {canDownloadBatch && (
+                      <ModalButton
+                        variant={
+                          hasAllocatedTabSelection && (canDeleteBatch || (canAllocateBatch && (selectedTagKind === 'allocated' || isB2BBatch(activeBatch))))
+                            ? 'secondary'
+                            : 'primary'
+                        }
+                        onClick={() => {
+                          if (activeBatch) {
+                            openDownloadModal(activeBatch);
+                          }
+                        }}
+                        data-tooltip="Unduh Lembar Cetak PDF A3+ / File CSV"
+                        data-tooltip-pos="top"
+                      >
+                        Unduh
+                      </ModalButton>
+                    )}
+                    {hasAllocatedTabSelection && selectedTagKind === 'allocated' && canAllocateBatch && (
+                      <ModalButton
+                        variant="secondary"
+                        disabled={isDeletingTags}
+                        onClick={() => openTagActionConfirm('deallocate')}
+                      >
+                        <RotateCcw size={14} />
+                        <span>Lepas dari Proyek ({selectedTagsToAllocate.length})</span>
+                      </ModalButton>
+                    )}
+                    {canDeleteBatch && hasAllocatedTabSelection && (
+                      <ModalButton
+                        variant="danger"
+                        disabled={isDeletingTags}
+                        onClick={() => openTagActionConfirm(selectedTagKind === 'allocated' ? 'delete_allocated' : 'delete_available')}
+                      >
+                        <Trash2 size={14} />
+                        <span>Hapus ({selectedTagsToAllocate.length})</span>
+                      </ModalButton>
+                    )}
+                    {selectedTagKind !== 'allocated' && canAllocateBatch && isB2BBatch(activeBatch) && activeBatch?.status !== 'Disuspend' && activeTab === 'tags' && selectedTagsToAllocate.length > 0 && (
+                      <ModalButton
+                        variant="primary"
+                        onClick={() => setIsAllocateModalOpen(true)}
+                      >
+                        Alokasikan ke Proyek
+                      </ModalButton>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
+
+      {/* MODAL KONFIRMASI BEFORE -> AFTER (LEPAS / HAPUS PIN AMAN) */}
+      {tagActionModal && activeBatch && tagActionModal.tags.length > 0 && (() => {
+        const projectImpacts = Array.from(
+          tagActionModal.tags.reduce((acc, t) => {
+            const p = (t.project || '').trim();
+            if (p) acc.set(p, (acc.get(p) || 0) + 1);
+            return acc;
+          }, new Map<string, number>()).entries()
+        ).map(([name, removed]) => {
+          const cur = activeBatchProjects.find((p: any) => p.name === name)?.count ?? removed;
+          return { name, currentCount: cur, nextCount: Math.max(0, cur - removed) };
+        });
+
+        return (
+          <TagActionModal
+            isOpen
+            mode={tagActionModal.mode}
+            batchId={activeBatch.batchId}
+            tags={tagActionModal.tags}
+            projectImpacts={projectImpacts}
+            reason={deleteTagsReason}
+            onReasonChange={setDeleteTagsReason}
+            isSubmitting={isDeletingTags}
+            onClose={() => setTagActionModal(null)}
+            onConfirm={handleConfirmTagAction}
+          />
+        );
+      })()}
 
       {/* DROPDOWN PORTAL KEMBALI DI SINI (HOVER-ACTIVATED & UNBLOCKED SCROLLING) */}
       {openDropdownId && activeDropdownBatch && createPortal(
@@ -10164,9 +11158,10 @@ export default function App() {
       {isDeleteModalOpen && (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) { setIsDeleteModalOpen(false); setBatchToDelete(null); } }}
-          className="fixed inset-0 bg-black/60 z-[10010] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 z-[10010] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-sm overflow-hidden text-center p-6 mx-4 shadow-2xl animate-in zoom-in-95 duration-200">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-sm overflow-hidden text-center p-6 mx-4 shadow-2xl animate-in zoom-in-95 duration-200">
+            <ModalCloseButton onClick={() => { setIsDeleteModalOpen(false); setBatchToDelete(null); }} />
             <div className="w-12 h-12 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto mb-4">
               <Trash2 size={24} />
             </div>
@@ -10174,21 +11169,17 @@ export default function App() {
             <p className="text-xs sm:text-sm text-slate-500 dark:text-zinc-400 mb-6 leading-relaxed">
               Batch ini beserta seluruh Tag, PIN, dan Riwayat Perubahannya akan dipindahkan ke <strong>Tempat Sampah</strong> dan dapat dipulihkan dalam 30 hari sebelum dihapus permanen.
             </p>
-            <div className="flex gap-3 justify-center items-center">
-              <button 
-                type="button"
-                onClick={() => { setIsDeleteModalOpen(false); setBatchToDelete(null); }} 
-                className="flex-1 h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
+            <div className="flex gap-2.5 justify-center items-center">
+              <ModalButton
+                variant="secondary"
+                layout="equal"
+                onClick={() => { setIsDeleteModalOpen(false); setBatchToDelete(null); }}
               >
                 Batal
-              </button>
-              <button 
-                type="button"
-                onClick={handleDeleteBatch} 
-                className="flex-1 h-10 px-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-              >
+              </ModalButton>
+              <ModalButton variant="danger" layout="equal" onClick={handleDeleteBatch}>
                 Ya, Hapus
-              </button>
+              </ModalButton>
             </div>
           </div>
         </div>
@@ -10198,26 +11189,20 @@ export default function App() {
       {isSuspendModalOpen && (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) setIsSuspendModalOpen(false); }}
-          className="fixed inset-0 bg-black/50 z-[10050] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/50 dark:bg-black/75 z-[10050] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-md max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-md max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+            <ModalCloseButton onClick={() => setIsSuspendModalOpen(false)} />
             {/* MODAL HEADER */}
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold">
+            <div className="px-5 sm:px-6 pr-12 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold shrink-0">
                   <Ban size={19} />
                 </div>
-                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
+                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug truncate">
                   Suspend Batch
                 </h3>
               </div>
-              <button 
-                onClick={() => setIsSuspendModalOpen(false)} 
-                data-tooltip="Tutup" data-tooltip-shortcut="Esc" data-tooltip-pos="bottom" 
-                className="text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-200 p-1.5 rounded-full hover:bg-slate-200/70 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
             </div>
             
             <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
@@ -10239,22 +11224,17 @@ export default function App() {
               </div>
             </div>
             
-            <div className="px-5 sm:px-6 py-4 bg-slate-50/90 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex justify-end gap-2.5 flex-shrink-0">
-              <button 
-                type="button"
-                onClick={() => setIsSuspendModalOpen(false)} 
-                className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-              >
+            <div className="px-5 sm:px-6 py-4 bg-slate-50/90 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row justify-end gap-2.5 flex-shrink-0">
+              <ModalButton variant="secondary" onClick={() => setIsSuspendModalOpen(false)}>
                 Batal
-              </button>
-              <button 
-                type="button"
+              </ModalButton>
+              <ModalButton
+                variant="warning"
                 onClick={handleSuspendBatch}
                 disabled={!suspendForm.reason.trim()}
-                className="w-full sm:w-auto h-10 px-5 rounded-full bg-amber-600 hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
               >
                 Suspend Batch
-              </button>
+              </ModalButton>
             </div>
           </div>
         </div>
@@ -10264,26 +11244,20 @@ export default function App() {
       {isUnsuspendModalOpen && (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) setIsUnsuspendModalOpen(false); }}
-          className="fixed inset-0 bg-black/60 z-[10050] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 z-[10050] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-md max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-md max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+            <ModalCloseButton onClick={() => setIsUnsuspendModalOpen(false)} />
             {/* MODAL HEADER */}
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold">
+            <div className="px-5 sm:px-6 pr-12 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold shrink-0">
                   <RotateCcw size={19} />
                 </div>
-                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
+                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug truncate">
                   Pulihkan Batch
                 </h3>
               </div>
-              <button 
-                onClick={() => setIsUnsuspendModalOpen(false)} 
-                data-tooltip="Tutup" data-tooltip-shortcut="Esc" data-tooltip-pos="bottom" 
-                className="text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-200 p-1.5 rounded-full hover:bg-slate-200/70 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
             </div>
             
             <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
@@ -10305,22 +11279,17 @@ export default function App() {
               </div>
             </div>
             
-            <div className="px-5 sm:px-6 py-4 bg-slate-50/90 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex justify-end gap-2.5 flex-shrink-0">
-              <button 
-                type="button"
-                onClick={() => setIsUnsuspendModalOpen(false)} 
-                className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-              >
+            <div className="px-5 sm:px-6 py-4 bg-slate-50/90 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row justify-end gap-2.5 flex-shrink-0">
+              <ModalButton variant="secondary" onClick={() => setIsUnsuspendModalOpen(false)}>
                 Batal
-              </button>
-              <button 
-                type="button"
+              </ModalButton>
+              <ModalButton
+                variant="success"
                 onClick={handleUnsuspendBatch}
                 disabled={!unsuspendForm.reason.trim()}
-                className="w-full sm:w-auto h-10 px-5 rounded-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
               >
                 Pulihkan Batch
-              </button>
+              </ModalButton>
             </div>
           </div>
         </div>
@@ -10330,24 +11299,17 @@ export default function App() {
       {canDownloadBatch && isDownloadModalOpen && (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) setIsDownloadModalOpen(false); }}
-          className="fixed inset-0 bg-black/50 z-[10000] flex items-center justify-center p-3 sm:p-5 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/50 dark:bg-black/75 z-[10000] flex items-center justify-center p-3 sm:p-5 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-700 w-full max-w-xl max-h-[86dvh] flex flex-col overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-[#c28e62]/10 dark:bg-zinc-800 flex items-center justify-center text-[#c28e62]">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-700 w-full max-w-xl max-h-[86dvh] flex flex-col overflow-hidden">
+            <ModalCloseButton onClick={() => setIsDownloadModalOpen(false)} />
+            <div className="px-5 pr-12 py-3.5 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-[#c28e62]/10 dark:bg-zinc-800 flex items-center justify-center text-[#c28e62] shrink-0">
                   <Download size={18} />
                 </div>
-                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">Unduh Data Batch</h3>
+                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug truncate">Unduh Data Batch</h3>
               </div>
-              <button 
-                type="button"
-                onClick={() => setIsDownloadModalOpen(false)} 
-                data-tooltip="Tutup" data-tooltip-shortcut="Esc" data-tooltip-pos="bottom" 
-                className="text-slate-400 dark:text-zinc-500 hover:text-slate-600 dark:hover:text-zinc-300 p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
             </div>
             
             <div className="p-5 sm:p-6 overflow-y-auto flex-1 min-h-0">
@@ -10488,13 +11450,9 @@ export default function App() {
             </div>
             
             <div className="px-5 py-3.5 bg-slate-50 dark:bg-zinc-800/50 border-t border-slate-100 dark:border-zinc-800 flex justify-end shrink-0">
-              <button 
-                type="button"
-                onClick={() => setIsDownloadModalOpen(false)} 
-                className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-              >
+              <ModalButton variant="secondary" onClick={() => setIsDownloadModalOpen(false)}>
                 Tutup
-              </button>
+              </ModalButton>
             </div>
           </div>
         </div>
@@ -10502,7 +11460,7 @@ export default function App() {
 
       {/* MODAL LOADING PDF */}
       {isDownloadingLayout && (
-        <div className="fixed inset-0 bg-black/50 z-[10000] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200">
+        <div className="fixed inset-0 bg-black/50 dark:bg-black/75 z-[10000] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-700 w-full max-w-sm overflow-hidden text-center p-6 sm:p-7 flex flex-col items-center mx-4">
             <div className="relative w-14 h-14 mb-3.5">
               <div className="absolute inset-0 border-4 border-slate-100 dark:border-zinc-800 rounded-full"></div>
@@ -10519,7 +11477,7 @@ export default function App() {
 
       {/* MODAL LOADING EXCEL */}
       {isDownloadingExcel && (
-        <div className="fixed inset-0 bg-black/50 z-[10000] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200">
+        <div className="fixed inset-0 bg-black/50 dark:bg-black/75 z-[10000] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-700 w-full max-w-sm overflow-hidden text-center p-6 sm:p-7 flex flex-col items-center mx-4">
             <div className="relative w-14 h-14 mb-3.5">
               <div className="absolute inset-0 border-4 border-slate-100 dark:border-zinc-800 rounded-full"></div>
@@ -10547,26 +11505,20 @@ export default function App() {
               setIsEditBrandModalOpen(false); 
             } 
           }}
-          className="fixed inset-0 bg-black/60 z-[10005] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 z-[10005] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200">
+            <ModalCloseButton onClick={() => { setIsCreateBrandModalOpen(false); setIsEditBrandModalOpen(false); }} />
             {/* MODAL HEADER */}
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center font-bold">
+            <div className="px-5 sm:px-6 pr-12 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center font-bold shrink-0">
                   <Building2 size={20} />
                 </div>
-                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
+                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug truncate">
                   {isEditBrandModalOpen ? 'Edit Data Brand' : 'Tambah Brand / Merk'}
                 </h3>
               </div>
-              <button 
-                onClick={() => { setIsCreateBrandModalOpen(false); setIsEditBrandModalOpen(false); }} 
-                data-tooltip="Tutup" data-tooltip-shortcut="Esc" data-tooltip-pos="bottom" 
-                className="text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-200 p-1.5 rounded-full hover:bg-slate-200/70 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
             </div>
             
             {/* MODAL FORM BODY */}
@@ -10748,21 +11700,19 @@ export default function App() {
             {/* MODAL FOOTER */}
             <div className="px-5 sm:px-6 py-4 bg-slate-50/90 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-end flex-shrink-0">
               <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
-                <button 
-                  type="button"
-                  onClick={() => { setIsCreateBrandModalOpen(false); setIsEditBrandModalOpen(false); }} 
-                  className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
+                <ModalButton
+                  variant="secondary"
+                  onClick={() => { setIsCreateBrandModalOpen(false); setIsEditBrandModalOpen(false); }}
                 >
                   Batal
-                </button>
-                <button 
-                  type="button"
+                </ModalButton>
+                <ModalButton
+                  variant="primary"
                   onClick={isEditBrandModalOpen ? handleUpdateBrand : handleCreateBrand}
                   disabled={!brandForm.name.trim()}
-                  className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
                 >
                   {isEditBrandModalOpen ? 'Simpan Perubahan' : 'Buat Brand Sekarang'}
-                </button>
+                </ModalButton>
               </div>
             </div>
           </div>
@@ -10779,26 +11729,20 @@ export default function App() {
               setIsResetPasswordMode(false);
             } 
           }}
-          className="fixed inset-0 bg-black/60 z-[10010] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 z-[10010] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-2xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-2xl max-h-[92dvh] sm:max-h-[88vh] flex flex-col overflow-hidden border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200">
+            <ModalCloseButton onClick={() => { setIsCreateUserModalOpen(false); setIsEditUserModalOpen(false); setIsResetPasswordMode(false); }} />
             {/* MODAL HEADER */}
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between flex-shrink-0">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center font-bold">
+            <div className="px-5 sm:px-6 pr-12 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between flex-shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center font-bold shrink-0">
                   {isEditUserModalOpen ? <Users size={18} /> : <UserPlus size={18} />}
                 </div>
-                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
+                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug truncate">
                   {isEditUserModalOpen ? 'Edit Pengguna' : 'Tambah Pengguna Baru'}
                 </h3>
               </div>
-              <button 
-                onClick={() => { setIsCreateUserModalOpen(false); setIsEditUserModalOpen(false); setIsResetPasswordMode(false); }} 
-                data-tooltip="Tutup" data-tooltip-shortcut="Esc" data-tooltip-pos="bottom" 
-                className="text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-200 p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
             </div>
             
             {/* MODAL FORM BODY */}
@@ -11006,8 +11950,8 @@ export default function App() {
                             isEditingSelf && userForm.status === 'Aktif'
                               ? 'opacity-45 cursor-not-allowed bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 border-slate-200 dark:border-zinc-700'
                               : userForm.status === 'Aktif'
-                                ? 'cursor-pointer bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border-rose-200 dark:border-rose-800/60'
-                                : 'cursor-pointer bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60'
+                                ? 'cursor-pointer bg-rose-50 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border-rose-200 dark:border-rose-800/60'
+                                : 'cursor-pointer bg-emerald-50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60'
                           }`}
                         >
                           {userForm.status === 'Aktif' ? (
@@ -11223,16 +12167,15 @@ export default function App() {
             </div>
             
             {/* MODAL FOOTER */}
-            <div className="px-5 sm:px-6 py-4 bg-slate-50/90 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-end gap-2.5 flex-shrink-0">
-              <button 
-                type="button"
-                onClick={() => { setIsCreateUserModalOpen(false); setIsEditUserModalOpen(false); setIsResetPasswordMode(false); }} 
-                className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
+            <div className="px-5 sm:px-6 py-4 bg-slate-50/90 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row items-center justify-end gap-2.5 flex-shrink-0">
+              <ModalButton
+                variant="secondary"
+                onClick={() => { setIsCreateUserModalOpen(false); setIsEditUserModalOpen(false); setIsResetPasswordMode(false); }}
               >
                 Batal
-              </button>
-              <button 
-                type="button"
+              </ModalButton>
+              <ModalButton
+                variant="primary"
                 onClick={isEditUserModalOpen ? handleUpdateUser : handleCreateUser}
                 disabled={
                   !userForm.name.trim() || 
@@ -11242,10 +12185,9 @@ export default function App() {
                   (!isEditUserModalOpen && (!userForm.password.trim() || userForm.password !== userForm.confirmPassword)) ||
                   (isEditUserModalOpen && isResetPasswordMode && (!userForm.password.trim() || userForm.password !== userForm.confirmPassword))
                 }
-                className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
               >
                 {isEditUserModalOpen ? 'Simpan Perubahan' : 'Tambah Pengguna'}
-              </button>
+              </ModalButton>
             </div>
           </div>
         </div>
@@ -11257,9 +12199,10 @@ export default function App() {
       {isDeleteUserModalOpen && userToDelete && (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) { setIsDeleteUserModalOpen(false); setUserToDelete(null); } }}
-          className="fixed inset-0 bg-black/60 z-[10010] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 z-[10010] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-sm overflow-hidden text-center p-6 mx-4 shadow-2xl animate-in zoom-in-95 duration-200">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-sm overflow-hidden text-center p-6 mx-4 shadow-2xl animate-in zoom-in-95 duration-200">
+            <ModalCloseButton onClick={() => { setIsDeleteUserModalOpen(false); setUserToDelete(null); }} />
             <div className="w-12 h-12 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto mb-4">
               <Trash2 size={24} />
             </div>
@@ -11275,21 +12218,17 @@ export default function App() {
                 </div>
               ) : null;
             })()}
-            <div className="flex gap-3 justify-center items-center">
-              <button 
-                type="button"
-                onClick={() => { setIsDeleteUserModalOpen(false); setUserToDelete(null); }} 
-                className="flex-1 h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
+            <div className="flex gap-2.5 justify-center items-center">
+              <ModalButton
+                variant="secondary"
+                layout="equal"
+                onClick={() => { setIsDeleteUserModalOpen(false); setUserToDelete(null); }}
               >
                 Batal
-              </button>
-              <button 
-                type="button"
-                onClick={handleConfirmDeleteUser} 
-                className="flex-1 h-10 px-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-              >
+              </ModalButton>
+              <ModalButton variant="danger" layout="equal" onClick={handleConfirmDeleteUser}>
                 Ya, Hapus
-              </button>
+              </ModalButton>
             </div>
           </div>
         </div>
@@ -11299,27 +12238,20 @@ export default function App() {
       {isDetailUserModalOpen && userToView && (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) { setIsDetailUserModalOpen(false); setUserToView(null); setIsUserBrandsExpanded(false); setIsUserProductsExpanded(false); } }}
-          className="fixed inset-0 bg-black/60 z-[10005] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 z-[10005] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-800 w-full max-w-3xl overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col max-h-[90dvh] shadow-2xl">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-800 w-full max-w-3xl overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col max-h-[90dvh] shadow-2xl">
+            <ModalCloseButton onClick={() => { setIsDetailUserModalOpen(false); setUserToView(null); setIsUserBrandsExpanded(false); setIsUserProductsExpanded(false); }} />
             {/* HEADER MODAL: CUKUP ICON DAN JUDUL MODAL TANPA SUBTITLE */}
-            <div className="px-6 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between shrink-0 bg-slate-50/50 dark:bg-zinc-800/30">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#c28e62]/10 dark:bg-[#c28e62]/20 text-[#c28e62] flex items-center justify-center font-bold border border-[#c28e62]/20">
+            <div className="px-6 pr-12 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between shrink-0 bg-slate-50/50 dark:bg-zinc-800/30">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-[#c28e62]/10 dark:bg-[#c28e62]/20 text-[#c28e62] flex items-center justify-center font-bold border border-[#c28e62]/20 shrink-0">
                   <Users size={20} />
                 </div>
-                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
+                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug truncate">
                   Detail Akun Pengguna
                 </h3>
               </div>
-              <button 
-                type="button"
-                onClick={() => { setIsDetailUserModalOpen(false); setUserToView(null); setIsUserBrandsExpanded(false); setIsUserProductsExpanded(false); }} 
-                data-tooltip="Tutup" data-tooltip-shortcut="Esc" data-tooltip-pos="bottom" 
-                className="text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-200 p-2 rounded-full hover:bg-slate-200/70 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
             </div>
 
             {/* DETAIL MODAL BODY (SCROLLABLE) */}
@@ -11786,20 +12718,19 @@ export default function App() {
                 Terdaftar sejak: <span className="font-semibold text-slate-600 dark:text-zinc-300">{userToView.createdAt ? formatDateTimeDisplay(userToView.createdAt) : '-'}</span>
               </span>
               <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
-                <button
-                  type="button"
+                <ModalButton
+                  variant="secondary"
                   onClick={() => {
                     setIsDetailUserModalOpen(false);
                     setUserToView(null);
                     setIsUserBrandsExpanded(false);
                     setIsUserProductsExpanded(false);
                   }}
-                  className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
                 >
                   Tutup
-                </button>
-                <button
-                  type="button"
+                </ModalButton>
+                <ModalButton
+                  variant="primary"
                   onClick={() => {
                     const u = userToView;
                     setIsDetailUserModalOpen(false);
@@ -11808,10 +12739,9 @@ export default function App() {
                     setIsUserProductsExpanded(false);
                     handleOpenEditUser(u);
                   }}
-                  className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
                 >
                   Edit Data Pengguna
-                </button>
+                </ModalButton>
               </div>
             </div>
 
@@ -11823,26 +12753,20 @@ export default function App() {
       {isAddUserModalOpen && (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) setIsAddUserModalOpen(false); }}
-          className="fixed inset-0 bg-black/60 z-[10010] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 z-[10010] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-xl max-h-[92dvh] sm:max-h-[88vh] overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-xl max-h-[92dvh] sm:max-h-[88vh] overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col">
+            <ModalCloseButton onClick={() => setIsAddUserModalOpen(false)} />
             {/* MODAL HEADER */}
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center font-bold">
+            <div className="px-5 sm:px-6 pr-12 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center font-bold shrink-0">
                   <UserPlus size={19} />
                 </div>
-                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
+                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug truncate">
                   Daftarkan Akun User Baru
                 </h3>
               </div>
-              <button 
-                onClick={() => setIsAddUserModalOpen(false)} 
-                data-tooltip="Tutup" data-tooltip-shortcut="Esc" data-tooltip-pos="bottom" 
-                className="text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-200 p-1.5 rounded-full hover:bg-slate-200/70 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
             </div>
             
             {/* MODAL FORM BODY */}
@@ -12030,15 +12954,11 @@ export default function App() {
             {/* MODAL FOOTER */}
             <div className="px-5 sm:px-6 py-4 bg-slate-50/90 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-end flex-shrink-0">
               <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
-                <button 
-                  type="button"
-                  onClick={() => setIsAddUserModalOpen(false)} 
-                  className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-                >
+                <ModalButton variant="secondary" onClick={() => setIsAddUserModalOpen(false)}>
                   Batal
-                </button>
-                <button 
-                  type="button"
+                </ModalButton>
+                <ModalButton
+                  variant="primary"
                   onClick={handleQuickCreateUser}
                   disabled={
                     !userForm.name.trim() ||
@@ -12046,10 +12966,9 @@ export default function App() {
                     !userForm.email.trim() ||
                     !isValidEmail(userForm.email)
                   }
-                  className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
                 >
                   Simpan &amp; Pilih Pemilik
-                </button>
+                </ModalButton>
               </div>
             </div>
           </div>
@@ -12060,27 +12979,20 @@ export default function App() {
       {isDetailBrandModalOpen && brandToView && (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) { setIsDetailBrandModalOpen(false); setBrandToView(null); setIsBrandProductsExpanded(false); } }}
-          className="fixed inset-0 bg-black/60 z-[10005] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 z-[10005] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-800 w-full max-w-3xl overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col max-h-[90dvh] shadow-2xl">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-800 w-full max-w-3xl overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col max-h-[90dvh] shadow-2xl">
+            <ModalCloseButton onClick={() => { setIsDetailBrandModalOpen(false); setBrandToView(null); setIsBrandProductsExpanded(false); }} />
             {/* HEADER MODAL: CUKUP ICON DAN JUDUL MODAL TANPA SUBTITLE */}
-            <div className="px-6 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between shrink-0 bg-slate-50/50 dark:bg-zinc-800/30">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#c28e62]/10 dark:bg-[#c28e62]/20 text-[#c28e62] flex items-center justify-center font-bold border border-[#c28e62]/20">
+            <div className="px-6 pr-12 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between shrink-0 bg-slate-50/50 dark:bg-zinc-800/30">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-[#c28e62]/10 dark:bg-[#c28e62]/20 text-[#c28e62] flex items-center justify-center font-bold border border-[#c28e62]/20 shrink-0">
                   <Building2 size={20} />
                 </div>
-                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
+                <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug truncate">
                   Detail Brand
                 </h3>
               </div>
-              <button 
-                type="button"
-                onClick={() => { setIsDetailBrandModalOpen(false); setBrandToView(null); setIsBrandProductsExpanded(false); }} 
-                data-tooltip="Tutup" data-tooltip-shortcut="Esc" data-tooltip-pos="bottom" 
-                className="text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-200 p-2 rounded-full hover:bg-slate-200/70 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
             </div>
 
             {/* DETAIL MODAL BODY (SCROLLABLE) */}
@@ -12543,26 +13455,24 @@ export default function App() {
                 Terdaftar sejak: <span className="font-semibold text-slate-600 dark:text-zinc-300">{brandToView.createdAt}</span>
               </span>
               <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
-                <button
-                  type="button"
+                <ModalButton
+                  variant="secondary"
                   onClick={() => { setIsDetailBrandModalOpen(false); setBrandToView(null); setIsBrandProductsExpanded(false); }}
-                  className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
                 >
                   Tutup
-                </button>
+                </ModalButton>
                 {canManageBrands && (
-                  <button
-                    type="button"
+                  <ModalButton
+                    variant="primary"
                     onClick={() => {
                       setIsDetailBrandModalOpen(false);
                       setBrandToView(null);
                       setIsBrandProductsExpanded(false);
                       handleOpenEditBrand(brandToView);
                     }}
-                    className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
                   >
                     Edit Data Brand
-                  </button>
+                  </ModalButton>
                 )}
               </div>
             </div>
@@ -12574,9 +13484,10 @@ export default function App() {
       {isDeleteBrandModalOpen && brandToDelete && (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget) { setIsDeleteBrandModalOpen(false); setBrandToDelete(null); } }}
-          className="fixed inset-0 bg-black/60 z-[10010] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 z-[10010] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-sm overflow-hidden text-center p-6 mx-4 shadow-2xl animate-in zoom-in-95 duration-200">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-sm overflow-hidden text-center p-6 mx-4 shadow-2xl animate-in zoom-in-95 duration-200">
+            <ModalCloseButton onClick={() => { setIsDeleteBrandModalOpen(false); setBrandToDelete(null); }} />
             <div className="w-12 h-12 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto mb-4">
               <Trash2 size={24} />
             </div>
@@ -12600,21 +13511,17 @@ export default function App() {
               );
             })()}
 
-            <div className="flex gap-3 justify-center items-center">
-              <button 
-                type="button"
-                onClick={() => { setIsDeleteBrandModalOpen(false); setBrandToDelete(null); }} 
-                className="flex-1 h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
+            <div className="flex gap-2.5 justify-center items-center">
+              <ModalButton
+                variant="secondary"
+                layout="equal"
+                onClick={() => { setIsDeleteBrandModalOpen(false); setBrandToDelete(null); }}
               >
                 Batal
-              </button>
-              <button 
-                type="button"
-                onClick={handleConfirmDeleteBrand} 
-                className="flex-1 h-10 px-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-              >
+              </ModalButton>
+              <ModalButton variant="danger" layout="equal" onClick={handleConfirmDeleteBrand}>
                 Ya, Hapus
-              </button>
+              </ModalButton>
             </div>
           </div>
         </div>
@@ -12639,7 +13546,7 @@ export default function App() {
 
           return (
             <div 
-              className={`pointer-events-none fixed z-[999999] -translate-x-1/2 w-[324px] p-3 bg-slate-900/95 dark:bg-zinc-900/95 backdrop-blur-md text-white rounded-2xl border border-slate-700/80 shadow-xl text-left font-sans normal-case tracking-normal animate-in fade-in zoom-in-95 duration-150 ${
+              className={`pointer-events-none fixed z-[999999] -translate-x-1/2 w-[324px] p-3 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md text-slate-800 dark:text-zinc-100 rounded-2xl border border-slate-200 dark:border-zinc-700/80 shadow-xl text-left font-sans normal-case tracking-normal animate-in fade-in zoom-in-95 duration-150 ${
                 isFlipped ? '' : '-translate-y-full'
               }`}
               style={{
@@ -12649,7 +13556,7 @@ export default function App() {
             >
               <div className="flex items-stretch gap-3">
                 {/* Sisi Kiri: Pratinjau QR Code Asli */}
-                <div className="w-[88px] h-[88px] bg-white p-1.5 flex items-center justify-center shrink-0 self-center shadow-sm">
+                <div className="w-[88px] h-[88px] rounded-xl bg-white border border-slate-200/80 dark:border-transparent p-1.5 flex items-center justify-center shrink-0 self-center shadow-sm">
                   {hoveredTagQrUrl ? (
                     <img
                       src={hoveredTagQrUrl}
@@ -12657,26 +13564,26 @@ export default function App() {
                       className="w-full h-full object-contain"
                     />
                   ) : (
-                    <QrCode size={32} className="text-slate-300 animate-pulse" />
+                    <QrCode size={32} className="text-slate-300 dark:text-zinc-400 animate-pulse" />
                   )}
                 </div>
 
                 {/* Sisi Kanan: Informasi Ringkas & Terstruktur */}
                 <div className="flex-1 min-w-0 flex flex-col justify-between gap-1.5">
                   {/* Header: ID Tag & Status */}
-                  <div className="flex items-start justify-between gap-2 pb-1.5 border-b border-slate-700/80">
+                  <div className="flex items-start justify-between gap-2 pb-1.5 border-b border-slate-200/80 dark:border-zinc-700/80">
                     <div className="min-w-0">
-                      <div className="text-[9px] uppercase tracking-wider text-slate-400 leading-none mb-0.5">
+                      <div className="text-[9px] uppercase tracking-wider text-slate-400 dark:text-zinc-500 leading-none mb-0.5">
                         ID Tag
                       </div>
-                      <div className="font-mono text-xs font-bold text-[#d4a379] leading-tight truncate">
+                      <div className="font-mono text-xs font-bold text-[#c28e62] dark:text-[#d4a379] leading-tight truncate">
                         {hoveredTagInfo.tag.tagNumber}
                       </div>
                     </div>
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
                       isAvailable
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                        : 'bg-slate-700/90 text-slate-200 border border-slate-600/60'
+                        ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30'
+                        : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 border border-slate-200 dark:border-zinc-600/60'
                     }`}>
                       {statusLabel}
                     </span>
@@ -12685,49 +13592,63 @@ export default function App() {
                   {/* Detail Utama */}
                   <div className="space-y-1 text-[11px]">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-slate-400 shrink-0">PIN</span>
-                      <span className="font-kode-mono text-xs font-bold text-white tracking-widest">
+                      <span className="text-slate-500 dark:text-zinc-400 shrink-0">PIN</span>
+                      <span
+                        className={`font-kode-mono text-xs font-bold text-slate-900 dark:text-white tabular-nums ${
+                          (hoveredTagInfo.tag.pin || '').length >= 10 ? 'tracking-normal' : 'tracking-wider'
+                        }`}
+                      >
                         {hoveredTagInfo.tag.pin}
                       </span>
                     </div>
                     {hoveredTagInfo.tag.project && (
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-slate-400 shrink-0">Proyek</span>
-                        <span className="font-semibold text-emerald-300 text-right truncate">
+                        <span className="text-slate-500 dark:text-zinc-400 shrink-0">Proyek</span>
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-300 text-right truncate">
                           {hoveredTagInfo.tag.project}
                         </span>
                       </div>
                     )}
                     {hoveredTagInfo.tag.project && hoveredTagInfo.tag.specs && hoveredTagInfo.tag.specs !== '-' && (
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-slate-400 shrink-0">Spek</span>
-                        <span className="text-slate-300 text-right truncate text-[10px]">
+                        <span className="text-slate-500 dark:text-zinc-400 shrink-0">Spek</span>
+                        <span className="text-slate-700 dark:text-zinc-300 text-right truncate text-[10px]">
                           {hoveredTagInfo.tag.specs}
+                        </span>
+                      </div>
+                    )}
+                    {hoveredTagInfo.tag.project && hoveredTagInfo.tag.warranty && hoveredTagInfo.tag.warranty !== '-' && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500 dark:text-zinc-400 shrink-0">Garansi</span>
+                        <span className="text-slate-700 dark:text-zinc-300 text-right truncate text-[10px]">
+                          {hoveredTagInfo.tag.warrantyStartDate && hoveredTagInfo.tag.warrantyEndDate
+                            ? `${formatIsoDateShortId(hoveredTagInfo.tag.warrantyStartDate)} – ${formatIsoDateShortId(hoveredTagInfo.tag.warrantyEndDate)}`
+                            : hoveredTagInfo.tag.warranty}
                         </span>
                       </div>
                     )}
                   </div>
 
                   {/* Ringkasan Kondisi */}
-                  <div className="pt-1 border-t border-slate-700/60">
+                  <div className="pt-1 border-t border-slate-200/80 dark:border-zinc-700/60">
                     {hoveredTagInfo.tag.project ? (
-                      <div className="text-[10px] text-amber-300/95 font-medium flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>
+                      <div className="text-[10px] text-amber-600 dark:text-amber-300/95 font-medium flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500 dark:bg-amber-400 shrink-0"></span>
                         <span className="truncate">Teralokasi · Terkunci</span>
                       </div>
                     ) : activeBatch?.status === 'Disuspend' ? (
-                      <div className="text-[10px] text-amber-300 font-medium flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>
+                      <div className="text-[10px] text-amber-600 dark:text-amber-300 font-medium flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500 dark:bg-amber-400 shrink-0"></span>
                         <span className="truncate">Batch disuspend · Terkunci</span>
                       </div>
                     ) : isB2BBatch(activeBatch) ? (
-                      <div className="text-[10px] text-emerald-400 font-medium flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
+                      <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 shrink-0"></span>
                         <span className="truncate">Siap alokasi proyek</span>
                       </div>
                     ) : (
-                      <div className="text-[10px] text-emerald-400 font-medium flex items-center gap-1.5">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"></span>
+                      <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400 shrink-0"></span>
                         <span className="truncate">Siap scan konsumen</span>
                       </div>
                     )}
@@ -12739,8 +13660,8 @@ export default function App() {
               <div
                 className={`absolute -translate-x-1/2 border-[5px] border-transparent ${
                   isFlipped
-                    ? 'bottom-full border-b-slate-900/95'
-                    : 'top-full border-t-slate-900/95'
+                    ? 'bottom-full border-b-white/95 dark:border-b-zinc-900/95'
+                    : 'top-full border-t-white/95 dark:border-t-zinc-900/95'
                 }`}
                 style={{ left: `calc(50% + ${arrowOffset}px)` }}
               ></div>
@@ -12812,32 +13733,25 @@ export default function App() {
               setIsEditSkuModalOpen(false); 
             } 
           }}
-          className="fixed inset-0 bg-black/60 z-[10005] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 z-[10005] flex items-center justify-center p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden border border-slate-200/90 dark:border-zinc-700/80 animate-in zoom-in-95 duration-200">
+            <ModalCloseButton onClick={() => { setIsCreateSkuModalOpen(false); setIsEditSkuModalOpen(false); }} />
             {/* MODAL HEADER */}
-            <div className="px-5 sm:px-6 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center font-bold">
+            <div className="px-5 sm:px-6 pr-12 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between bg-slate-50/80 dark:bg-zinc-800/80 flex-shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center font-bold shrink-0">
                   <Box size={20} />
                 </div>
-                <div>
-                  <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug truncate">
                     {isEditSkuModalOpen ? 'Edit SKU Produk' : 'Tambah SKU Produk Baru'}
                   </h3>
-                  <p className="text-[11px] text-slate-400 dark:text-zinc-500">
+                  <p className="text-[11px] text-slate-400 dark:text-zinc-500 truncate">
                     {isEditSkuModalOpen ? 'Perbarui data spesifikasi dan relasi katalog produk' : 'Daftarkan SKU baru ke master katalog brand'}
                   </p>
                 </div>
               </div>
-              <button 
-                type="button"
-                onClick={() => { setIsCreateSkuModalOpen(false); setIsEditSkuModalOpen(false); }} 
-                data-tooltip="Tutup" data-tooltip-shortcut="Esc" data-tooltip-pos="bottom" 
-                className="text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-200 p-1.5 rounded-full hover:bg-slate-200/70 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
-              >
-                <X size={18} />
-              </button>
             </div>
 
             {/* MODAL BODY */}
@@ -12957,21 +13871,19 @@ export default function App() {
             </div>
 
             {/* MODAL FOOTER */}
-            <div className="px-5 sm:px-6 py-3.5 bg-slate-50 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-end gap-2.5 flex-shrink-0">
-              <button
-                type="button"
+            <div className="px-5 sm:px-6 py-3.5 bg-slate-50 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row items-center justify-end gap-2.5 flex-shrink-0">
+              <ModalButton
+                variant="secondary"
                 onClick={() => { setIsCreateSkuModalOpen(false); setIsEditSkuModalOpen(false); }}
-                className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
               >
                 Batal
-              </button>
-              <button
-                type="button"
+              </ModalButton>
+              <ModalButton
+                variant="primary"
                 onClick={isEditSkuModalOpen ? handleUpdateSku : handleCreateSku}
-                className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
               >
                 {isEditSkuModalOpen ? 'Perbarui SKU' : 'Simpan SKU'}
-              </button>
+              </ModalButton>
             </div>
           </div>
         </div>,
@@ -12989,9 +13901,10 @@ export default function App() {
               setSkuToView(null); 
             } 
           }}
-          className="fixed inset-0 bg-black/50 z-[10005] flex items-center justify-center p-4 sm:p-6 backdrop-blur-xs animate-in fade-in duration-150"
+          className="fixed inset-0 bg-black/50 dark:bg-black/75 z-[10005] flex items-center justify-center p-4 sm:p-6 backdrop-blur-xs animate-in fade-in duration-150"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-4xl max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200 dark:border-zinc-800 shadow-2xl">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl w-full max-w-4xl max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200 dark:border-zinc-800 shadow-2xl">
+            <ModalCloseButton onClick={() => { setIsDetailSkuModalOpen(false); setSkuToView(null); setSkuRelationalData(null); }} />
             {(() => {
               // Real relational data from database tables or fallback
               const prod = skuRelationalData?.product || skuToView;
@@ -13049,23 +13962,15 @@ export default function App() {
               return (
                 <>
                   {/* MODAL HEADER DENGAN ICON DAN JUDUL UTAMA */}
-                  <div className="px-6 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between shrink-0 bg-slate-50/50 dark:bg-zinc-800/30">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-[#c28e62]/10 dark:bg-[#c28e62]/20 text-[#c28e62] flex items-center justify-center font-bold border border-[#c28e62]/20">
+                  <div className="px-6 pr-12 py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between shrink-0 bg-slate-50/50 dark:bg-zinc-800/30">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-[#c28e62]/10 dark:bg-[#c28e62]/20 text-[#c28e62] flex items-center justify-center font-bold border border-[#c28e62]/20 shrink-0">
                         <Box size={20} />
                       </div>
-                      <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
+                      <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug truncate">
                         Detail SKU Produk
                       </h3>
                     </div>
-                    <button 
-                      type="button"
-                      onClick={() => { setIsDetailSkuModalOpen(false); setSkuToView(null); setSkuRelationalData(null); }} 
-                      data-tooltip="Tutup" data-tooltip-shortcut="Esc" data-tooltip-pos="bottom"
-                      className="text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-200 p-2 rounded-full hover:bg-slate-200/70 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
-                    >
-                      <X size={18} />
-                    </button>
                   </div>
 
                   {/* MODAL CONTENT: SCROLLABLE */}
@@ -13207,7 +14112,7 @@ export default function App() {
                                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
                                   activeBatchesCount > 0 
                                     ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/40' 
-                                    : 'bg-slate-100 text-slate-500'
+                                    : 'bg-slate-100 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400 border border-slate-200 dark:border-zinc-700'
                                 }`}>
                                   {activeBatchesCount} Aktif
                                 </span>
@@ -13367,17 +14272,16 @@ export default function App() {
                         {prod.createdAt ? formatDateTimeDisplay(prod.createdAt) : 'Katalog Master'}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2.5 self-end sm:self-auto">
-                      <button
-                        type="button"
+                    <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
+                      <ModalButton
+                        variant="secondary"
                         onClick={() => { setIsDetailSkuModalOpen(false); setSkuToView(null); setSkuRelationalData(null); }}
-                        className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
                       >
                         Tutup
-                      </button>
+                      </ModalButton>
                       {canManageSku && (
-                        <button
-                          type="button"
+                        <ModalButton
+                          variant="primary"
                           onClick={() => {
                             const toEdit = prod;
                             setIsDetailSkuModalOpen(false);
@@ -13385,10 +14289,9 @@ export default function App() {
                             setSkuRelationalData(null);
                             handleOpenEditSku(toEdit);
                           }}
-                          className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
                         >
                           Edit SKU
-                        </button>
+                        </ModalButton>
                       )}
                     </div>
                   </div>
@@ -13411,9 +14314,10 @@ export default function App() {
               setSkuToDelete(null); 
             } 
           }}
-          className="fixed inset-0 bg-black/60 z-[10010] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 z-[10010] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-sm overflow-hidden text-center p-6 mx-4 shadow-2xl animate-in zoom-in-95 duration-200">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-sm overflow-hidden text-center p-6 mx-4 shadow-2xl animate-in zoom-in-95 duration-200">
+            <ModalCloseButton onClick={() => { setIsDeleteSkuModalOpen(false); setSkuToDelete(null); }} />
             <div className="w-12 h-12 mx-auto rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center mb-4">
               <Trash2 size={24} />
             </div>
@@ -13441,21 +14345,17 @@ export default function App() {
               return null;
             })()}
 
-            <div className="flex gap-3 justify-center items-center">
-              <button
-                type="button"
+            <div className="flex gap-2.5 justify-center items-center">
+              <ModalButton
+                variant="secondary"
+                layout="equal"
                 onClick={() => { setIsDeleteSkuModalOpen(false); setSkuToDelete(null); }}
-                className="flex-1 h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
               >
                 Batal
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDeleteSku}
-                className="flex-1 h-10 px-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-              >
+              </ModalButton>
+              <ModalButton variant="danger" layout="equal" onClick={handleConfirmDeleteSku}>
                 Ya, Hapus
-              </button>
+              </ModalButton>
             </div>
           </div>
         </div>,
@@ -13465,16 +14365,22 @@ export default function App() {
       {/* MODAL KONFIRMASI TINGGALKAN HALAMAN SKU (MODERN, CLEAN, SINGKAT & PADAT) */}
       {showSkuLeaveModal && createPortal(
         <div 
-          className="fixed inset-0 z-[10006] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          className="fixed inset-0 z-[10006] bg-slate-900/60 dark:bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
           onClick={() => {
             setShowSkuLeaveModal(false);
             setPendingSkuLeaveNav(null);
           }}
         >
           <div 
-            className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-7 max-w-sm w-full shadow-2xl space-y-5 animate-in zoom-in-95 duration-150 text-center"
+            className="relative bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-7 max-w-sm w-full shadow-2xl space-y-5 animate-in zoom-in-95 duration-150 text-center"
             onClick={(e) => e.stopPropagation()}
           >
+            <ModalCloseButton
+              onClick={() => {
+                setShowSkuLeaveModal(false);
+                setPendingSkuLeaveNav(null);
+              }}
+            />
             <div className="w-12 h-12 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center mx-auto">
               <AlertTriangle size={24} />
             </div>
@@ -13489,18 +14395,19 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2.5 pt-1">
-              <button
-                type="button"
+              <ModalButton
+                variant="secondary"
+                layout="equal"
                 onClick={() => {
                   setShowSkuLeaveModal(false);
                   setPendingSkuLeaveNav(null);
                 }}
-                className="flex-1 h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
               >
                 Lanjut Edit
-              </button>
-              <button
-                type="button"
+              </ModalButton>
+              <ModalButton
+                variant="danger"
+                layout="equal"
                 onClick={() => {
                   setShowSkuLeaveModal(false);
                   setIsSkuFormDirty(false);
@@ -13512,10 +14419,9 @@ export default function App() {
                     setSkuSubView('list');
                   }
                 }}
-                className="flex-1 h-10 px-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
               >
                 Tinggalkan
-              </button>
+              </ModalButton>
             </div>
           </div>
         </div>,

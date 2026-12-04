@@ -139,8 +139,10 @@ class ScanController extends Controller
 
         $scope = $this->brandScope($request);
         $activeSets = $this->loadActiveScanSets();
-        $range = SecurityHardeningService::sanitizeStringInput($request->query('range', '7d'), 10);
+        $range = SecurityHardeningService::sanitizeStringInput($request->query('range', '7d'), 16);
         $requestedBrand = SecurityHardeningService::sanitizeStringInput($request->query('brand', ''), 120);
+        $startDate = SecurityHardeningService::sanitizeStringInput($request->query('startDate', ''), 16);
+        $endDate = SecurityHardeningService::sanitizeStringInput($request->query('endDate', ''), 16);
 
         if (empty($scope['isGlobal']) && $requestedBrand !== '' && !RbacService::canScopeAccessBrand($scope, $requestedBrand)) {
             return response()->json(['error' => 'Akses ditolak untuk data aktivitas brand lain.'], 403);
@@ -160,7 +162,13 @@ class ScanController extends Controller
             }
         }
 
-        return response()->json(SecurityPolicyService::aggregateScanActivityFromPoints($scopedRows, $range, $requestedBrand));
+        return response()->json(SecurityPolicyService::aggregateScanActivityFromPoints(
+            $scopedRows,
+            $range,
+            $requestedBrand,
+            $startDate !== '' ? $startDate : null,
+            $endDate !== '' ? $endDate : null
+        ));
     }
 
     public function record(Request $request, ?string $tagNumber = null): JsonResponse

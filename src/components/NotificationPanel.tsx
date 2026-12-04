@@ -357,7 +357,7 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
                               />
                             )}
                             <p
-                              className={`text-[13px] leading-snug truncate ${
+                              className={`text-[13px] leading-snug line-clamp-2 break-words ${
                                 isUnread
                                   ? 'font-semibold text-slate-900 dark:text-zinc-100'
                                   : 'font-medium text-slate-600 dark:text-zinc-300'
@@ -404,7 +404,7 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
                         {/* DESCRIPTION */}
                         {item.description && (
                           <p
-                            className={`text-xs mt-1 leading-relaxed line-clamp-2 ${
+                            className={`text-xs mt-1 leading-relaxed line-clamp-3 break-words ${
                               isUnread
                                 ? 'text-slate-600 dark:text-zinc-300'
                                 : 'text-slate-400 dark:text-zinc-500'

@@ -270,4 +270,17 @@ class RbacService
         $time = $dt->format('H.i');
         return "{$day} {$month} {$year}, {$time} WIB";
     }
+
+    public static function nextAuditLogId(): int
+    {
+        $nowMs = (int) round(microtime(true) * 1000);
+        try {
+            $maxId = (int) (DB::table('audit_logs')->max('id') ?? 0);
+            if ($maxId >= $nowMs) {
+                return $maxId + 1;
+            }
+        } catch (\Throwable) {
+        }
+        return $nowMs;
+    }
 }

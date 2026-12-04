@@ -13,6 +13,7 @@ import {
   History
 } from 'lucide-react';
 import type { ScanSecurityStatus, ScanHistoryItem, ScanPoint } from '../types/telemetry';
+import { ModalButton, ModalCloseButton } from './AppModal';
 
 export interface ScanDetailModalProps {
   isOpen: boolean;
@@ -405,11 +406,12 @@ export const ScanDetailModal: React.FC<ScanDetailModalProps> = ({
       className="fixed inset-0 z-[10005] flex items-center justify-center p-2.5 sm:p-5 bg-slate-900/60 dark:bg-black/80 backdrop-blur-xs animate-in fade-in duration-150"
     >
       <div 
-        className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl w-full max-w-4xl overflow-hidden flex flex-col max-h-[92dvh] animate-in zoom-in-95 duration-150"
+        className="relative bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl w-full max-w-4xl overflow-hidden flex flex-col max-h-[92dvh] animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
+        <ModalCloseButton onClick={onClose} />
         {/* HEADER: Judul 1 Baris dengan Icon Tanpa Subtitle */}
-        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-6 pr-12 py-3.5 sm:py-4 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center shrink-0">
               <Scan size={18} />
@@ -418,15 +420,6 @@ export const ScanDetailModal: React.FC<ScanDetailModalProps> = ({
               Detail Aktivitas Scan
             </h3>
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 transition-colors cursor-pointer shrink-0"
-            aria-label="Tutup"
-          >
-            <X size={18} />
-          </button>
         </div>
 
         {/* MODAL BODY */}
@@ -515,7 +508,7 @@ export const ScanDetailModal: React.FC<ScanDetailModalProps> = ({
                       <button
                         type="button"
                         onClick={() => handleCopy(scan.pin || '', 'PIN')}
-                        className="ml-0.5 text-slate-400 hover:text-slate-600"
+                        className="ml-0.5 text-slate-400 dark:text-zinc-500 hover:text-slate-600 dark:hover:text-zinc-300 cursor-pointer"
                         title="Salin PIN"
                       >
                         {copiedField === 'PIN' ? <Check size={11} className="text-emerald-500" /> : <Copy size={11} />}
@@ -773,9 +766,9 @@ export const ScanDetailModal: React.FC<ScanDetailModalProps> = ({
         </div>
 
         {/* MODAL FOOTER */}
-        <div className="px-6 py-3.5 bg-slate-50/70 dark:bg-zinc-900/70 border-t border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-3 shrink-0">
-          <button
-            type="button"
+        <div className="px-5 sm:px-6 py-3.5 bg-slate-50/70 dark:bg-zinc-900/70 border-t border-slate-100 dark:border-zinc-800 flex flex-col-reverse sm:flex-row items-center justify-between gap-2.5 sm:gap-3 shrink-0">
+          <ModalButton
+            variant="secondary"
             onClick={() => {
               const summaryText = `[TELEMETRI TAG]
 Tag ID: ${scan.latestTagId}
@@ -789,18 +782,13 @@ Lokasi Sesi Terakhir: ${activeSession?.city || scan.city}, ${activeSession?.prov
                 onTriggerAlert('Disalin', 'Ringkasan berhasil disalin ke clipboard', 'success');
               }
             }}
-            className="h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
           >
             Salin Ringkasan
-          </button>
+          </ModalButton>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-          >
+          <ModalButton variant="primary" onClick={onClose}>
             Tutup
-          </button>
+          </ModalButton>
         </div>
       </div>
     </div>,

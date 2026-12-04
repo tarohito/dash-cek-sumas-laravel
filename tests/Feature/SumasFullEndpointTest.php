@@ -630,4 +630,412 @@ class SumasFullEndpointTest extends TestCase
         $this->assertSame(3, $evalSameDay['newTotalScans']);
         $this->assertSame(2, $evalSameDay['newTodayScans']);
     }
+
+    public function test_project_attributes_crud_persistence(): void
+    {
+        $this->getJson('/api/project-attributes')->assertStatus(401);
+
+        $auth = $this->loginAs('budi.s@sumas.id', 'SumasPass2026!');
+
+        $initial = $this->authedGet($auth, '/api/project-attributes')
+            ->assertStatus(200)
+            ->json();
+        $this->assertSame([], $initial['materialSpecs']);
+        $this->assertSame([], $initial['warranties']);
+
+        $updated = $this->authedMutation($auth, 'PUT', '/api/project-attributes', [
+            'materialSpecs' => ['Phenolic Board 18mm Custom', 'phenolic board 18mm custom', 'Acrylic Solid 10mm'],
+            'warranties' => [
+                ['label' => '5 Tahun Garansi Resmi', 'durationValue' => 5, 'durationUnit' => 'years'],
+                ['label' => '5 Tahun Garansi Resmi', 'durationValue' => 99, 'durationUnit' => 'days'],
+                ['label' => '6 Bulan Pemasangan', 'durationValue' => 6, 'durationUnit' => 'months'],
+            ],
+        ])->assertStatus(200)->json();
+
+        $this->assertTrue($updated['success']);
+        $this->assertSame(['Phenolic Board 18mm Custom', 'Acrylic Solid 10mm'], $updated['materialSpecs']);
+        $this->assertSame([
+            ['label' => '5 Tahun Garansi Resmi', 'durationValue' => 5, 'durationUnit' => 'years'],
+            ['label' => '6 Bulan Pemasangan', 'durationValue' => 6, 'durationUnit' => 'months'],
+        ], $updated['warranties']);
+
+        $reloaded = $this->authedGet($auth, '/api/project-attributes')
+            ->assertStatus(200)
+            ->json();
+        $this->assertSame(['Phenolic Board 18mm Custom', 'Acrylic Solid 10mm'], $reloaded['materialSpecs']);
+        $this->assertSame([
+            ['label' => '5 Tahun Garansi Resmi', 'durationValue' => 5, 'durationUnit' => 'years'],
+            ['label' => '6 Bulan Pemasangan', 'durationValue' => 6, 'durationUnit' => 'months'],
+        ], $reloaded['warranties']);
+    }
+
+    public function test_warranty_calendar_deterministic_math_and_allocation_validation(): void
+    {
+        // Leap year & month-end clamping checks
+        $this->assertSame('2029-02-28', \App\Services\WarrantyDateService::calculateEndDate('2028-02-29', 1, 'years'));
+        $this->assertSame('2032-02-29', \App\Services\WarrantyDateService::calculateEndDate('2028-02-29', 4, 'years'));
+        $this->assertSame('2026-02-28', \App\Services\WarrantyDateService::calculateEndDate('2026-01-31', 1, 'months'));
+        $this->assertSame('2028-02-29', \App\Services\WarrantyDateService::calculateEndDate('2028-01-31', 1, 'months'));
+        $this->assertSame('2027-01-02', \App\Services\WarrantyDateService::calculateEndDate('2026-12-03', 30, 'days'));
+        $this->assertNull(\App\Services\WarrantyDateService::calculateEndDate('2026-02-30', 1, 'years'));
+
+        $auth = $this->loginAs('budi.s@sumas.id', 'SumasPass2026!');
+
+        $b2bBatch = DB::table('batches')->where('brand', 'Sumas')->where('isB2B', 1)->first();
+        $this->assertNotNull($b2bBatch);
+        $availableTag = DB::table('tags')->where('batchId', $b2bBatch->id)->where('status', 'Tersedia')->first();
+        $this->assertNotNull($availableTag);
+
+        // Reject invalid calendar date (Feb 30)
+        $this->authedMutation($auth, 'POST', '/api/batches/' . $b2bBatch->id . '/allocate', [
+            'tagIds' => [$availableTag->id],
+            'project' => 'RS Test Invalid Date',
+            'specs' => 'Phenolic 12mm',
+            'warranty' => '1 Tahun',
+            'warrantyStartDate' => '2026-02-30',
+            'warrantyDurationValue' => 1,
+            'warrantyDurationUnit' => 'years',
+        ])->assertStatus(422);
+
+        // Reject start date without explicit duration unit/value
+        $this->authedMutation($auth, 'POST', '/api/batches/' . $b2bBatch->id . '/allocate', [
+            'tagIds' => [$availableTag->id],
+            'project' => 'RS Test Missing Duration',
+            'specs' => 'Phenolic 12mm',
+            'warranty' => 'Garansi Bebas',
+            'warrantyStartDate' => '2026-12-03',
+        ])->assertStatus(422);
+
+        // Valid allocation calculates authoritative warrantyEndDate on server
+        $allocRes = $this->authedMutation($auth, 'POST', '/api/batches/' . $b2bBatch->id . '/allocate', [
+            'tagIds' => [$availableTag->id],
+            'project' => 'RS Test Garansi Resmi',
+            'specs' => 'Phenolic 12mm',
+            'warranty' => '1 Tahun Garansi Resmi',
+            'warrantyStartDate' => '2028-02-29',
+            'warrantyDurationValue' => 1,
+            'warrantyDurationUnit' => 'years',
+        ])->assertStatus(200)->json();
+
+        $this->assertSame('2028-02-29', $allocRes['warrantyStartDate']);
+        $this->assertSame('2029-02-28', $allocRes['warrantyEndDate']);
+
+        $summaryRes = $this->authedGet($auth, '/api/batches/' . $b2bBatch->id . '/summary')
+            ->assertStatus(200)
+            ->json();
+        $projRow = collect($summaryRes['projects'] ?? [])->firstWhere('name', 'RS Test Garansi Resmi');
+        $this->assertNotNull($projRow);
+        $this->assertSame('2028-02-29', $projRow['warrantyStartDate']);
+        $this->assertSame('2029-02-28', $projRow['warrantyEndDate']);
+        $this->assertSame(1, $projRow['warrantyDurationValue']);
+        $this->assertSame('years', $projRow['warrantyDurationUnit']);
+
+        // Deallocate clears warranty dates cleanly
+        $this->authedMutation($auth, 'POST', '/api/batches/' . $b2bBatch->id . '/deallocate', [
+            'project' => 'RS Test Garansi Resmi',
+        ])->assertStatus(200);
+
+        $clearedTag = DB::table('tags')->where('id', $availableTag->id)->first();
+        $this->assertNull($clearedTag->warrantyStartDate);
+        $this->assertNull($clearedTag->warrantyEndDate);
+    }
+
+    public function test_scan_activity_custom_date_and_range_aggregation(): void
+    {
+        $auth = $this->loginAs('budi.s@sumas.id', 'SumasPass2026!');
+
+        $syntheticPoints = [
+            [
+                'brand' => 'Sumas',
+                'totalScans' => 3,
+                'status' => 'valid',
+                'createdAt' => '2026-11-10T09:15:00+07:00',
+                'scanHistory' => json_encode([
+                    ['scannedAtIso' => '2026-11-10T09:15:00+07:00', 'status' => 'valid'],
+                    ['scannedAtIso' => '2026-11-10T14:40:00+07:00', 'status' => 'suspicious'],
+                    ['scannedAtIso' => '2026-11-12T10:05:00+07:00', 'status' => 'valid'],
+                ]),
+            ],
+        ];
+
+        // 1. Single date returns 24 hourly WIB buckets
+        $hourly = \App\Services\SecurityPolicyService::aggregateScanActivityFromPoints(
+            $syntheticPoints,
+            'custom',
+            null,
+            '2026-11-10',
+            '2026-11-10'
+        );
+        $this->assertCount(24, $hourly);
+        $this->assertSame('custom_hourly', $hourly[0]['rangeType']);
+        $this->assertSame(1, $hourly[9]['scans']);
+        $this->assertSame(1, $hourly[9]['valid']);
+        $this->assertSame(1, $hourly[14]['scans']);
+        $this->assertSame(0, $hourly[14]['valid']);
+
+        // 2. Short custom date range (with reversed dates) returns daily buckets
+        $daily = \App\Services\SecurityPolicyService::aggregateScanActivityFromPoints(
+            $syntheticPoints,
+            'custom',
+            null,
+            '2026-11-12',
+            '2026-11-10'
+        );
+        $this->assertCount(3, $daily);
+        $this->assertSame('custom_daily', $daily[0]['rangeType']);
+        $this->assertSame(2, $daily[0]['scans']);
+        $this->assertSame(0, $daily[1]['scans']);
+        $this->assertSame(1, $daily[2]['scans']);
+
+        // 3. Weekly (>45d) & Monthly (>180d) adaptive buckets
+        $weekly = \App\Services\SecurityPolicyService::aggregateScanActivityFromPoints(
+            $syntheticPoints,
+            'custom',
+            null,
+            '2026-10-01',
+            '2026-11-30'
+        );
+        $this->assertSame('custom_weekly', $weekly[0]['rangeType']);
+        $this->assertSame(3, array_sum(array_column($weekly, 'scans')));
+
+        $monthly = \App\Services\SecurityPolicyService::aggregateScanActivityFromPoints(
+            $syntheticPoints,
+            'custom',
+            null,
+            '2026-01-01',
+            '2026-12-31'
+        );
+        $this->assertCount(12, $monthly);
+        $this->assertSame('custom_monthly', $monthly[0]['rangeType']);
+        $this->assertSame(3, $monthly[10]['scans']); // Nov 2026 (index 10)
+
+        // 4. API endpoint integration check
+        $res = $this->authedGet($auth, '/api/scans/activity?range=custom&startDate=2026-12-01&endDate=2026-12-03');
+        $res->assertStatus(200);
+        $payload = $res->json();
+        $this->assertIsArray($payload);
+        $this->assertCount(3, $payload);
+        $this->assertSame('custom_daily', $payload[0]['rangeType']);
+    }
+
+    public function test_safe_pin_deletion_and_trash_restore(): void
+    {
+        $brandAdminAuth = $this->loginAs('budi.s@sumas.id', 'SumasPass2026!');
+        $auth = $this->loginAs('kalinggajeandy3@gmail.com', 'SumasPass2026!');
+
+        $batch = DB::table('batches')->where('brand', 'Sumas')->where('isB2B', 1)->first();
+        $this->assertNotNull($batch);
+
+        $availableTags = DB::table('tags')
+            ->where('batchId', $batch->id)
+            ->where('status', 'Tersedia')
+            ->limit(3)
+            ->get();
+        $this->assertCount(3, $availableTags);
+
+        // 0. RBAC: account without batches.delete is blocked with 403
+        $this->authedMutation($brandAdminAuth, 'POST', '/api/batches/' . $batch->id . '/tags/delete', [
+            'tagIds' => [$availableTags[0]->id],
+        ])->assertStatus(403);
+
+        $allocatedTag = DB::table('tags')
+            ->where('batchId', $batch->id)
+            ->where('status', 'Telah Digunakan')
+            ->first();
+
+        // 1. Refuse deleting allocated/used tags
+        if ($allocatedTag) {
+            $this->authedMutation($auth, 'POST', '/api/batches/' . $batch->id . '/tags/delete', [
+                'tagIds' => [$allocatedTag->id],
+                'reason' => 'Should fail allocated',
+            ])->assertStatus(422);
+        }
+
+        // 2. Refuse deleting tag with recorded field scan history
+        $scannedTag = $availableTags[0];
+        DB::table('scan_points')->insert([
+            'id' => 'scan-guard-' . uniqid(),
+            'city' => 'Jakarta',
+            'province' => 'DKI Jakarta',
+            'venue' => 'Toko Test',
+            'lat' => -6.2,
+            'lng' => 106.8,
+            'totalScans' => 1,
+            'todayScans' => 1,
+            'brand' => $batch->brand,
+            'productType' => $batch->sku,
+            'batchId' => $batch->batchId,
+            'latestTagId' => $scannedTag->tagNumber,
+            'pin' => $scannedTag->pin,
+            'latestTime' => '03 Des 2026, 16:00 WIB',
+            'isB2B' => 1,
+            'status' => 'valid',
+            'anomalyReason' => 'Scan normal.',
+            'deviceInfo' => 'Test Browser',
+            'scanHistory' => json_encode([]),
+            'createdAt' => gmdate('Y-m-d\TH:i:s\Z'),
+        ]);
+
+        $this->authedMutation($auth, 'POST', '/api/batches/' . $batch->id . '/tags/delete', [
+            'tagIds' => [$scannedTag->id],
+        ])->assertStatus(422);
+
+        // 3. Delete two clean unused PINs -> moved safely to 30-day Trash & qty synced
+        $initialQty = DB::table('tags')->where('batchId', $batch->id)->count();
+        $deleteTargets = [$availableTags[1], $availableTags[2]];
+        $delRes = $this->authedMutation($auth, 'POST', '/api/batches/' . $batch->id . '/tags/delete', [
+            'tagIds' => [$deleteTargets[0]->id, $deleteTargets[1]->id],
+            'reason' => 'Rusak cetak fisik',
+        ])->assertStatus(200)->json();
+
+        $this->assertTrue($delRes['success']);
+        $this->assertTrue($delRes['trashed']);
+        $this->assertSame(2, $delRes['deletedCount']);
+        $this->assertSame($initialQty - 2, $delRes['remainingQty']);
+        $this->assertSame($initialQty - 2, (int) DB::table('batches')->where('id', $batch->id)->value('qty'));
+
+        // Sumas Brand Admin receives unread notification with batchId populated for "Lihat riwayat"
+        $brandAdminNotifs = $this->authedGet($brandAdminAuth, '/api/notifications?category=edit')
+            ->assertStatus(200)
+            ->json('notifications');
+        $deleteNotif = collect($brandAdminNotifs)->firstWhere('sourceId', $batch->batchId);
+        $this->assertNotNull($deleteNotif);
+        $this->assertSame($batch->batchId, $deleteNotif['batchId']);
+        $this->assertFalse((bool) ($deleteNotif['isRead'] ?? true));
+
+        // Super Admin actor sees the notification auto-marked as read
+        $superNotifs = $this->authedGet($auth, '/api/notifications?category=edit')
+            ->assertStatus(200)
+            ->json('notifications');
+        $superDeleteNotif = collect($superNotifs)->firstWhere('id', $deleteNotif['id']);
+        $this->assertNotNull($superDeleteNotif);
+        $this->assertTrue((bool) ($superDeleteNotif['isRead'] ?? false));
+
+        // Trashed PIN must be rejected on public scan verification immediately
+        $this->postJson('/api/scans/record', [
+            'tagNumber' => $deleteTargets[0]->tagNumber,
+            'pin' => $deleteTargets[0]->pin,
+        ])->assertStatus(404);
+
+        // Trash listing contains the bundled 'tag' entry
+        $trashRes = $this->authedGet($auth, '/api/trash?type=tag')->assertStatus(200)->json();
+        $trashRow = collect($trashRes['items'] ?? [])->firstWhere('id', $delRes['trashId']);
+        $this->assertNotNull($trashRow);
+        $this->assertSame('tag', $trashRow['entityType']);
+        $this->assertSame(2, $trashRow['itemCount']);
+
+        // 4. Restore from Trash puts PINs back & recalculates batch qty
+        $restoreRes = $this->authedMutation($auth, 'POST', '/api/trash/' . $delRes['trashId'] . '/restore')
+            ->assertStatus(200)
+            ->json();
+        $this->assertTrue($restoreRes['success']);
+        $this->assertSame(2, $restoreRes['restoredCount']);
+        $this->assertSame($initialQty, (int) DB::table('batches')->where('id', $batch->id)->value('qty'));
+        $this->assertNotNull(DB::table('tags')->where('id', $deleteTargets[0]->id)->first());
+        $this->assertNotNull(DB::table('tags')->where('id', $deleteTargets[1]->id)->first());
+
+        // 5. Per-PIN deallocate returns an allocated B2B tag back to Tersedia without wiping the whole project
+        $allocBatchTags = [$deleteTargets[0]->id, $deleteTargets[1]->id];
+        $this->authedMutation($auth, 'POST', '/api/batches/' . $batch->id . '/allocate', [
+            'tagIds' => $allocBatchTags,
+            'project' => 'Proyek Uji Per-PIN',
+            'specs' => 'Phenolic 12mm',
+            'warranty' => 'Garansi Uji',
+        ])->assertStatus(200);
+
+        $deallocOne = $this->authedMutation($auth, 'POST', '/api/batches/' . $batch->id . '/tags/deallocate', [
+            'tagIds' => [$deleteTargets[0]->id],
+            'reason' => 'Revisi alokasi 1 unit',
+        ])->assertStatus(200)->json();
+        $this->assertTrue($deallocOne['success']);
+        $this->assertSame(1, $deallocOne['deallocatedCount']);
+
+        $releasedRow = DB::table('tags')->where('id', $deleteTargets[0]->id)->first();
+        $keptRow = DB::table('tags')->where('id', $deleteTargets[1]->id)->first();
+        $this->assertSame('Tersedia', $releasedRow->status);
+        $this->assertNull($releasedRow->project);
+        $this->assertSame('Telah Digunakan', $keptRow->status);
+        $this->assertSame('Proyek Uji Per-PIN', $keptRow->project);
+
+        // 6. Allocated release+delete moves remaining allocated tag to Trash cleanly as Tersedia & updates project count
+        $delAllocRes = $this->authedMutation($auth, 'POST', '/api/batches/' . $batch->id . '/tags/delete', [
+            'tagIds' => [$deleteTargets[1]->id],
+            'reason' => 'Rusak di proyek',
+            'allowAllocatedRelease' => true,
+        ])->assertStatus(200)->json();
+        $this->assertTrue($delAllocRes['success']);
+        $this->assertSame(1, $delAllocRes['deletedCount']);
+        $this->assertSame($initialQty - 1, $delAllocRes['remainingQty']);
+        $this->assertSame(
+            0,
+            DB::table('tags')->where('batchId', $batch->id)->where('project', 'Proyek Uji Per-PIN')->count()
+        );
+
+        // Restoring the released-and-deleted PIN brings it back safely as Tersedia (unallocated)
+        $this->authedMutation($auth, 'POST', '/api/trash/' . $delAllocRes['trashId'] . '/restore')
+            ->assertStatus(200);
+        $restoredCleanTag = DB::table('tags')->where('id', $deleteTargets[1]->id)->first();
+        $this->assertNotNull($restoredCleanTag);
+        $this->assertSame('Tersedia', $restoredCleanTag->status);
+        $this->assertNull($restoredCleanTag->project);
+        $this->assertSame($initialQty, (int) DB::table('batches')->where('id', $batch->id)->value('qty'));
+
+        // Audit logs created by deleteTags, deallocateTags, and Trash restore must have monotonic IDs & old/new keys
+        $logsRes = $this->authedGet($auth, '/api/audit-logs')->assertStatus(200)->json();
+        $batchLogs = array_values(array_filter($logsRes, fn ($l) => ($l['batchId'] ?? '') === $batch->batchId));
+        $this->assertGreaterThanOrEqual(4, count($batchLogs));
+        $this->assertStringContainsString('Pemulihan', (string) ($batchLogs[0]['reason'] ?? ''));
+        $this->assertArrayHasKey('old', $batchLogs[0]['changes'][0] ?? []);
+        $this->assertArrayHasKey('new', $batchLogs[0]['changes'][0] ?? []);
+        $this->assertArrayNotHasKey('oldValue', $batchLogs[0]['changes'][0] ?? []);
+    }
+
+    public function test_batch_summary_project_tag_numbers_and_backup_restore_system_settings(): void
+    {
+        $auth = $this->loginAs('kalinggajeandy3@gmail.com', 'SumasPass2026!');
+
+        $batch = DB::table('batches')->where('isB2B', 1)->first();
+        $this->assertNotNull($batch);
+
+        $summary = $this->authedGet($auth, '/api/batches/' . $batch->id . '/summary')
+            ->assertStatus(200)
+            ->json();
+
+        $this->assertNotEmpty($summary['projects'] ?? []);
+        $firstProject = $summary['projects'][0];
+        $this->assertArrayHasKey('tagNumbers', $firstProject);
+        $this->assertIsArray($firstProject['tagNumbers']);
+        $this->assertSame((int) $firstProject['count'], count($firstProject['tagNumbers']));
+        $this->assertArrayHasKey('allocatedTags', $firstProject);
+        $this->assertNotEmpty($firstProject['allocatedTags']);
+        $this->assertArrayHasKey('pin', $firstProject['allocatedTags'][0]);
+        $this->assertArrayHasKey('tagNumber', $firstProject['allocatedTags'][0]);
+
+        $this->authedMutation($auth, 'PUT', '/api/project-attributes', [
+            'materialSpecs' => ['Phenolic Board Sync Test'],
+            'warranties' => [
+                ['label' => '18 Bulan Sync Test', 'durationValue' => 18, 'durationUnit' => 'months'],
+            ],
+        ])->assertStatus(200);
+
+        $backupJson = json_decode(
+            (string) $this->authedGet($auth, '/api/settings/backup?format=json')
+                ->assertStatus(200)
+                ->getContent(),
+            true
+        );
+
+        $this->assertArrayHasKey('systemSettings', $backupJson['data'] ?? []);
+        $keys = array_column($backupJson['data']['systemSettings'], 'key');
+        $this->assertContains('project_attribute_options', $keys);
+
+        DB::table('system_settings')->where('key', 'project_attribute_options')->delete();
+        $this->authedMutation($auth, 'POST', '/api/settings/restore', $backupJson)
+            ->assertStatus(200);
+
+        $restoredAttrs = $this->authedGet($auth, '/api/project-attributes')
+            ->assertStatus(200)
+            ->json();
+        $this->assertSame(['Phenolic Board Sync Test'], $restoredAttrs['materialSpecs'] ?? []);
+    }
 }

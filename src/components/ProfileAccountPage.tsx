@@ -342,7 +342,7 @@ export const ProfileAccountPage: React.FC<ProfileAccountPageProps> = ({
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="px-3.5 py-1.5 rounded-full bg-white text-slate-800 text-xs font-semibold hover:bg-slate-100 transition-colors cursor-pointer shadow-xs"
+                      className="px-3.5 py-1.5 rounded-full bg-white dark:bg-zinc-900 text-slate-800 dark:text-zinc-100 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer shadow-xs"
                     >
                       Ganti Foto
                     </button>

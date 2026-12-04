@@ -23,10 +23,15 @@ class AuditLogController extends Controller
 
         $allowedBatches = [];
         if (empty($scope['isGlobal'])) {
-            $owned = DB::table('batches')->select(['batchId', 'brand'])->get();
+            $owned = DB::table('batches')->select(['id', 'batchId', 'brand'])->get();
             foreach ($owned as $b) {
                 if (RbacService::canScopeAccessBrand($scope, $b->brand ?? null)) {
-                    $allowedBatches[$b->batchId] = true;
+                    if (!empty($b->batchId)) {
+                        $allowedBatches[$b->batchId] = true;
+                    }
+                    if (!empty($b->id)) {
+                        $allowedBatches[$b->id] = true;
+                    }
                 }
             }
         }
@@ -76,8 +81,8 @@ class AuditLogController extends Controller
 
         $authUser = $this->authUser($request);
         $actorLabel = $this->actorLabel($request);
-        $nowMs = (int) round(microtime(true) * 1000);
-        // Always anchor audit_logs.id to server clock so client/server clock skew never bypasses deduplication
+        $nowMs = RbacService::nextAuditLogId();
+        // Always anchor audit_logs.id to monotonic server clock so client/server clock skew never breaks ordering/dedup
         $safeId = $nowMs;
         $safeTimestamp = SecurityHardeningService::sanitizeStringInput($log['timestamp'] ?? '', 80) ?: RbacService::formatIndonesianTimestamp();
         $safeReason = SecurityHardeningService::sanitizeStringInput($log['reason'] ?? '', 400) ?: 'Pembaruan data';

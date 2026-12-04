@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { CategorySpecDrawer } from './CategorySpecDrawer';
 import { EmptyStatePanel } from './TableEmptyState';
 import { NewBadge, isRecentlyCreated } from './NewBadge';
+import { ModalButton, ModalCloseButton } from './AppModal';
 import { apiFetch } from '../utils/authSession';
 import { 
   Search, 
@@ -994,9 +995,13 @@ export const CategoryManager: React.FC<CategoryManagerProps> = ({ currentRole = 
       {deleteModalOpen && categoryToDelete && (
         <div 
           onClick={(e) => { if (e.target === e.currentTarget && !isSubmitting) setDeleteModalOpen(false); }}
-          className="fixed inset-0 bg-black/60 z-[10010] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 z-[10010] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
-          <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-sm overflow-hidden text-center p-6 mx-4 animate-in zoom-in-95 duration-200">
+          <div className="relative bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-sm overflow-hidden text-center p-6 mx-4 animate-in zoom-in-95 duration-200">
+            <ModalCloseButton
+              disabled={isSubmitting}
+              onClick={() => setDeleteModalOpen(false)}
+            />
             <div className="w-12 h-12 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto mb-4">
               <Trash2 size={24} />
             </div>
@@ -1009,22 +1014,22 @@ export const CategoryManager: React.FC<CategoryManagerProps> = ({ currentRole = 
             </p>
 
             <div className="flex gap-2.5 justify-center items-center">
-              <button
-                type="button"
+              <ModalButton
+                variant="secondary"
+                layout="equal"
                 disabled={isSubmitting}
                 onClick={() => setDeleteModalOpen(false)}
-                className="flex-1 h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
               >
                 Batal
-              </button>
-              <button
-                type="button"
-                disabled={isSubmitting}
+              </ModalButton>
+              <ModalButton
+                variant="danger"
+                layout="equal"
+                isLoading={isSubmitting}
                 onClick={handleConfirmDelete}
-                className="flex-1 h-10 px-5 rounded-full bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
               >
                 {isSubmitting ? 'Menghapus...' : 'Ya, Hapus'}
-              </button>
+              </ModalButton>
             </div>
           </div>
         </div>

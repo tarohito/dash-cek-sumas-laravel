@@ -15,6 +15,7 @@ class TrashService
         'product',
         'category',
         'batch',
+        'tag',
         'user',
         'tag_layout',
     ];
@@ -136,7 +137,7 @@ class TrashService
             'brand' => 'brands.manage',
             'product' => 'sku.manage',
             'category' => 'categories.manage',
-            'batch' => 'batches.delete',
+            'batch', 'tag' => 'batches.delete',
             'user' => 'users.manage',
             'tag_layout' => 'batches.layout_edit',
             default => 'settings.manage',
@@ -163,7 +164,7 @@ class TrashService
         }
 
         $type = (string) ($item->entityType ?? '');
-        if (in_array($type, ['brand', 'product', 'batch'], true)) {
+        if (in_array($type, ['brand', 'product', 'batch', 'tag'], true)) {
             return RbacService::canScopeAccessBrand($scope, $item->brandName ?? null, $item->brandId ?? null);
         }
 
@@ -341,6 +342,10 @@ class TrashService
                             'specs' => $t['specs'] ?? null,
                             'codeType' => $t['codeType'] ?? null,
                             'warranty' => $t['warranty'] ?? null,
+                            'warrantyStartDate' => $t['warrantyStartDate'] ?? null,
+                            'warrantyEndDate' => $t['warrantyEndDate'] ?? null,
+                            'warrantyDurationValue' => isset($t['warrantyDurationValue']) ? (int) $t['warrantyDurationValue'] : null,
+                            'warrantyDurationUnit' => $t['warrantyDurationUnit'] ?? null,
                             'prodCode' => $t['prodCode'] ?? null,
                             'note' => $t['note'] ?? null,
                             'allocatedAt' => $t['allocatedAt'] ?? null,
@@ -374,6 +379,112 @@ class TrashService
                 DB::table('trash_items')->where('id', $row->id)->delete();
             });
             return ['success' => true, 'restoredCount' => 1 + count($tags)];
+        }
+
+        if ($entityType === 'tag') {
+            $batchId = trim((string) ($payload['batchId'] ?? ''));
+            $batchCode = trim((string) ($payload['batchCode'] ?? ''));
+            $tags = is_array($payload['tags'] ?? null) ? $payload['tags'] : [];
+            if ($batchId === '' || count($tags) === 0) {
+                return ['success' => false, 'status' => 422, 'error' => 'Data PIN / Tag di Tempat Sampah tidak lengkap.'];
+            }
+
+            $parentBatch = DB::table('batches')->where('id', $batchId)->first();
+            if (!$parentBatch) {
+                $label = $batchCode !== '' ? $batchCode : $batchId;
+                return [
+                    'success' => false,
+                    'status' => 409,
+                    'error' => "Batch induk ({$label}) tidak ditemukan atau masih berada di Tempat Sampah. Pulihkan batch induk terlebih dahulu.",
+                ];
+            }
+
+            $tagRows = [];
+            $tagIds = [];
+            $tagNumbers = [];
+            $pins = [];
+            foreach ($tags as $t) {
+                if (!is_array($t) || empty($t['id']) || empty($t['tagNumber'])) {
+                    continue;
+                }
+                $tagIds[] = (string) $t['id'];
+                $tagNumbers[] = (string) $t['tagNumber'];
+                if (!empty($t['pin'])) {
+                    $pins[] = (string) $t['pin'];
+                }
+                $tagRows[] = [
+                    'id' => (string) $t['id'],
+                    'batchId' => $parentBatch->id,
+                    'tagNumber' => (string) $t['tagNumber'],
+                    'pin' => (string) ($t['pin'] ?? ''),
+                    'status' => (string) ($t['status'] ?? 'Tersedia'),
+                    'project' => $t['project'] ?? null,
+                    'specs' => $t['specs'] ?? '-',
+                    'codeType' => $t['codeType'] ?? '-',
+                    'warranty' => $t['warranty'] ?? '-',
+                    'warrantyStartDate' => $t['warrantyStartDate'] ?? null,
+                    'warrantyEndDate' => $t['warrantyEndDate'] ?? null,
+                    'warrantyDurationValue' => isset($t['warrantyDurationValue']) ? (int) $t['warrantyDurationValue'] : null,
+                    'warrantyDurationUnit' => $t['warrantyDurationUnit'] ?? null,
+                    'prodCode' => $t['prodCode'] ?? '-',
+                    'note' => $t['note'] ?? '-',
+                    'allocatedAt' => $t['allocatedAt'] ?? null,
+                ];
+            }
+
+            if (count($tagRows) === 0) {
+                return ['success' => false, 'status' => 422, 'error' => 'Tidak ada entri PIN valid yang dapat dipulihkan.'];
+            }
+
+            $idCollision = DB::table('tags')->whereIn('id', $tagIds)->exists();
+            $tagNumberCollision = DB::table('tags')->whereIn('tagNumber', $tagNumbers)->exists();
+            $pinCollision = count($pins) > 0 && DB::table('tags')->whereIn('pin', $pins)->exists();
+            if ($idCollision || $tagNumberCollision || $pinCollision) {
+                return [
+                    'success' => false,
+                    'status' => 409,
+                    'error' => 'Salah satu nomor Tag atau PIN sudah aktif kembali di database sehingga tidak dapat diduplikasi.',
+                ];
+            }
+
+            DB::transaction(function () use ($row, $parentBatch, $tagRows, $pins, $tagNumbers) {
+                foreach (array_chunk($tagRows, 300) as $chunk) {
+                    DB::table('tags')->insert($chunk);
+                }
+                $recalculatedQty = DB::table('tags')->where('batchId', $parentBatch->id)->count();
+                $distinctProjects = DB::table('tags')
+                    ->where('batchId', $parentBatch->id)
+                    ->whereNotNull('project')
+                    ->where('status', 'Telah Digunakan')
+                    ->distinct()
+                    ->pluck('project')
+                    ->all();
+                DB::table('batches')->where('id', $parentBatch->id)->update([
+                    'qty' => $recalculatedQty,
+                    'project' => count($distinctProjects) > 0 ? implode(', ', $distinctProjects) : null,
+                ]);
+
+                $restoredCount = count($tagRows);
+                $sampleList = implode(', ', array_slice($pins ?: $tagNumbers, 0, 5)) . ($restoredCount > 5 ? ', ...' : '');
+                DB::table('audit_logs')->insert([
+                    'id' => RbacService::nextAuditLogId(),
+                    'batchId' => $parentBatch->batchId ?: $parentBatch->id,
+                    'timestamp' => RbacService::formatIndonesianTimestamp(),
+                    'user' => $row->deletedByName ?? 'Sistem',
+                    'reason' => "Pemulihan {$restoredCount} PIN dari Tempat Sampah",
+                    'changes' => json_encode([
+                        [
+                            'field' => 'PIN Dipulihkan',
+                            'old' => 'Tempat Sampah',
+                            'new' => "{$restoredCount} PIN ({$sampleList})",
+                        ],
+                    ], JSON_UNESCAPED_UNICODE),
+                ]);
+
+                DB::table('trash_items')->where('id', $row->id)->delete();
+            });
+
+            return ['success' => true, 'restoredCount' => count($tagRows)];
         }
 
         if ($entityType === 'user') {

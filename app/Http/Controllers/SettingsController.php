@@ -59,7 +59,7 @@ class SettingsController extends Controller
         $authUser = $this->authUser($request);
         try {
             DB::table('audit_logs')->insert([
-                'id' => (int) round(microtime(true) * 1000),
+                'id' => RbacService::nextAuditLogId(),
                 'batchId' => 'SYSTEM-CONFIG',
                 'timestamp' => $updatedAt,
                 'user' => $authUser['name'],
@@ -221,7 +221,7 @@ class SettingsController extends Controller
                 "SET NAMES utf8mb4;",
                 "SET FOREIGN_KEY_CHECKS = 0;",
                 $insertBlocks('batches', ['id', 'batchId', 'date', 'project', 'sku', 'brand', 'qty', 'specs', 'pinLength', 'status', 'isB2B', 'redirectUrl', 'qrType', 'requirePin', 'enableGps'], $batches),
-                $insertBlocks('tags', ['id', 'batchId', 'tagNumber', 'pin', 'status', 'project', 'specs', 'codeType', 'warranty', 'prodCode', 'note', 'allocatedAt'], $tags),
+                $insertBlocks('tags', ['id', 'batchId', 'tagNumber', 'pin', 'status', 'project', 'specs', 'codeType', 'warranty', 'warrantyStartDate', 'warrantyEndDate', 'warrantyDurationValue', 'warrantyDurationUnit', 'prodCode', 'note', 'allocatedAt'], $tags),
                 $insertBlocks('scan_points', ['id', 'city', 'province', 'venue', 'lat', 'lng', 'totalScans', 'todayScans', 'brand', 'productType', 'batchId', 'latestTagId', 'pin', 'latestTime', 'isB2B', 'status', 'anomalyReason', 'deviceInfo', 'scanHistory', 'createdAt'], $scanPoints),
                 $insertBlocks('scan_activities', ['id', 'rangeType', 'label', 'fullDate', 'scans', 'valid', 'topBrand', 'sortOrder'], $scanActivities),
                 $insertBlocks('audit_logs', ['id', 'batchId', 'timestamp', 'user', 'reason', 'changes'], $auditLogs),
@@ -279,6 +279,16 @@ class SettingsController extends Controller
                 'passwordResetRequests' => $passwordResetRequests,
                 'readNotifications' => $readNotifications,
                 'trashItems' => $trashItems,
+                'systemSettings' => array_values(array_filter(
+                    $systemSettings,
+                    static fn ($s) => in_array((string) ($s['key'] ?? ''), [
+                        'app_settings',
+                        'tag_layout_templates',
+                        'tag_layout_active_id',
+                        'project_attribute_options',
+                        'rbac_permissions',
+                    ], true)
+                )),
                 'settings' => ($settingsRow && !empty($settingsRow->value))
                     ? (json_decode((string) $settingsRow->value, true) ?: SecurityPolicyService::defaultSystemSettings())
                     : SecurityPolicyService::defaultSystemSettings(),
@@ -349,6 +359,10 @@ class SettingsController extends Controller
                         'specs' => $t['specs'] ?? null,
                         'codeType' => $t['codeType'] ?? null,
                         'warranty' => $t['warranty'] ?? null,
+                        'warrantyStartDate' => $t['warrantyStartDate'] ?? null,
+                        'warrantyEndDate' => $t['warrantyEndDate'] ?? null,
+                        'warrantyDurationValue' => isset($t['warrantyDurationValue']) ? (int) $t['warrantyDurationValue'] : null,
+                        'warrantyDurationUnit' => $t['warrantyDurationUnit'] ?? null,
                         'prodCode' => $t['prodCode'] ?? null,
                         'note' => $t['note'] ?? null,
                         'allocatedAt' => $t['allocatedAt'] ?? null,
@@ -526,9 +540,44 @@ class SettingsController extends Controller
                 }
             }
 
+            $now = RbacService::formatIndonesianTimestamp();
+            if (is_array($data['systemSettings'] ?? null)) {
+                $allowedKeys = [
+                    'app_settings',
+                    'tag_layout_templates',
+                    'tag_layout_active_id',
+                    'project_attribute_options',
+                    'rbac_permissions',
+                ];
+                foreach ($data['systemSettings'] as $entry) {
+                    if (!is_array($entry)) {
+                        continue;
+                    }
+                    $k = (string) ($entry['key'] ?? '');
+                    if (!in_array($k, $allowedKeys, true)) {
+                        continue;
+                    }
+                    $rawVal = $entry['value'] ?? null;
+                    if ($rawVal === null) {
+                        continue;
+                    }
+                    $valStr = is_string($rawVal) ? $rawVal : json_encode($rawVal, JSON_UNESCAPED_UNICODE);
+                    if ($k === 'app_settings') {
+                        $decoded = json_decode($valStr, true);
+                        $valStr = json_encode(SecurityPolicyService::mergeSystemSettings(is_array($decoded) ? $decoded : []));
+                    } elseif ($k === 'rbac_permissions') {
+                        $decoded = json_decode($valStr, true);
+                        $valStr = json_encode(RbacService::mergeRbacMatrix(is_array($decoded) ? $decoded : []));
+                    }
+                    DB::table('system_settings')->updateOrInsert(
+                        ['key' => $k],
+                        ['value' => $valStr, 'updatedAt' => (string) ($entry['updatedAt'] ?? $now)]
+                    );
+                }
+            }
+
             if (is_array($data['settings'] ?? null)) {
                 $safeSettings = SecurityPolicyService::mergeSystemSettings($data['settings']);
-                $now = RbacService::formatIndonesianTimestamp();
                 DB::table('system_settings')->updateOrInsert(
                     ['key' => 'app_settings'],
                     ['value' => json_encode($safeSettings), 'updatedAt' => $now]

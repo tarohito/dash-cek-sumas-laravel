@@ -217,7 +217,7 @@ class NotificationService
             'user' => $meta['user'] ?? null,
             'emailSent' => $meta['emailSent'] ?? null,
             'tempPassword' => $meta['tempPassword'] ?? null,
-            'batchId' => $meta['batchId'] ?? null,
+            'batchId' => $meta['batchId'] ?? (($row['entityType'] ?? '') === 'batch' ? ($row['entityId'] ?? null) : null),
             'brand' => $meta['brand'] ?? ($row['brandName'] ?? null),
             'city' => $meta['city'] ?? null,
             'province' => $meta['province'] ?? null,

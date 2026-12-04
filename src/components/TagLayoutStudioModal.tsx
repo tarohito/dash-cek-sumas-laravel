@@ -57,6 +57,7 @@ import { TagStickerPreview } from './TagStickerPreview';
 import { CustomSelect } from './CustomSelect';
 import { CustomCheckbox } from './CustomCheckbox';
 import { NewBadge, isRecentlyCreated } from './NewBadge';
+import { ModalCloseButton } from './AppModal';
 
 interface TagLayoutStudioModalProps {
   isOpen: boolean;
@@ -1095,32 +1096,38 @@ export const TagLayoutStudioModal: React.FC<TagLayoutStudioModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[10020] bg-black/75 backdrop-blur-sm flex items-center justify-center p-1.5 sm:p-3 animate-in fade-in duration-150">
-      <div className="bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-2xl w-full max-w-[1440px] h-[95dvh] flex flex-col overflow-hidden">
-        {/* TOP STUDIO TOOLBAR */}
-        <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+    <div className="fixed inset-0 z-[10020] bg-black/75 dark:bg-black/85 backdrop-blur-sm flex items-center justify-center p-1.5 sm:p-3 animate-in fade-in duration-150">
+      <div className="relative bg-white dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 rounded-2xl w-full max-w-[1440px] h-[95dvh] flex flex-col overflow-hidden">
+        <ModalCloseButton
+          onClick={onClose}
+          ariaLabel="Tutup Editor"
+          positionClassName="top-3 right-3.5 sm:top-3.5 sm:right-4"
+        />
+
+        {/* BARIS 1: MODAL HEADER (JUDUL MODAL SAJA) */}
+        <div className="px-4 sm:px-5 pr-14 py-3 border-b border-slate-200/80 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-[#c28e62]/15 text-[#c28e62] flex items-center justify-center shrink-0">
               <Sliders size={16} />
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h3 className="text-xs sm:text-sm font-bold text-slate-800 dark:text-zinc-100 truncate">
-                  Editor Layout Tag
-                </h3>
-                <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-200/70 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
-                  {draft.sticker.widthMm} × {draft.sticker.heightMm} mm · {draft.sheet.preset} ({gridMetrics.cols}×{gridMetrics.rows} = {gridMetrics.perPage}/hlm)
-                </span>
-              </div>
+            <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+              <h3 className="text-xs sm:text-sm font-bold text-slate-800 dark:text-zinc-100 truncate">
+                Editor Layout Tag
+              </h3>
+              <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-200/70 dark:bg-zinc-800 text-slate-600 dark:text-zinc-300">
+                {draft.sticker.widthMm} × {draft.sticker.heightMm} mm · {draft.sheet.preset} ({gridMetrics.cols}×{gridMetrics.rows} = {gridMetrics.perPage}/hlm)
+              </span>
               {savedFeedback && (
-                <p className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                  <Check size={11} /> {savedFeedback}
-                </p>
+                <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
+                  <Check size={12} /> {savedFeedback}
+                </span>
               )}
             </div>
           </div>
+        </div>
 
-          {/* Preset Picker & Canvas Tools */}
+        {/* BARIS 2: STUDIO TOOLBAR (PRESET, ZOOM, SNAP & AKSI) */}
+        <div className="px-3 sm:px-5 py-2 border-b border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             {/* Undo & Redo (Icon Only + Illustrator Shortcut Tooltip) */}
             <div className="flex items-center border border-slate-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-800 overflow-hidden">
@@ -1172,7 +1179,7 @@ export const TagLayoutStudioModal: React.FC<TagLayoutStudioModalProps> = ({
                 }}
                 title="Ubah Nama Template (Rename)"
                 aria-label="Ubah Nama Template"
-                className="h-8 w-8 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:border-[#c28e62] text-slate-500 hover:text-[#c28e62] inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                className="h-8 w-8 rounded-lg border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:border-[#c28e62] text-slate-500 dark:text-zinc-400 hover:text-[#c28e62] dark:hover:text-[#d4a379] inline-flex items-center justify-center cursor-pointer transition-colors shrink-0"
               >
                 <Edit3 size={13} />
               </button>
@@ -1241,7 +1248,10 @@ export const TagLayoutStudioModal: React.FC<TagLayoutStudioModalProps> = ({
               <Magnet size={13} />
               <span className="hidden sm:inline">Snap</span>
             </button>
+          </div>
 
+          {/* Kumpulan Tombol Aksi Simpan & Export di Kanan */}
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={handleSaveCurrent}
@@ -1277,7 +1287,7 @@ export const TagLayoutStudioModal: React.FC<TagLayoutStudioModalProps> = ({
                 type="button"
                 onClick={() => onDeleteTemplate(draft.id)}
                 title="Hapus Template"
-                className="h-8 px-2.5 rounded-lg border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                className="h-8 px-2.5 rounded-lg border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <Trash2 size={13} />
               </button>
@@ -1296,15 +1306,6 @@ export const TagLayoutStudioModal: React.FC<TagLayoutStudioModalProps> = ({
                 <span>Export PDF</span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Tutup Editor"
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-zinc-200 hover:bg-slate-200/70 dark:hover:bg-zinc-800 cursor-pointer"
-            >
-              <X size={18} />
-            </button>
           </div>
         </div>
 

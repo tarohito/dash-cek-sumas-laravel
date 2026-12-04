@@ -51,6 +51,7 @@ class TrashController extends Controller
             'product' => 0,
             'category' => 0,
             'batch' => 0,
+            'tag' => 0,
             'user' => 0,
             'tag_layout' => 0,
         ];
@@ -183,7 +184,8 @@ class TrashController extends Controller
             'category' => 2,
             'product' => 3,
             'batch' => 4,
-            'tag_layout' => 5,
+            'tag' => 5,
+            'tag_layout' => 6,
         ];
         $orderedRows = collect($ids)
             ->map(fn ($id) => $rows->get($id))

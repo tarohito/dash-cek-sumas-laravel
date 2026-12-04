@@ -105,3 +105,45 @@ a,
 .dark .leaflet-tile-pane {
   filter: brightness(0.82) invert(1) contrast(2.6) hue-rotate(200deg) saturate(0.35);
 }
+
+/* Leaflet zoom & attribution controls consistent across light & dark themes */
+.leaflet-control-zoom.leaflet-bar {
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 0.75rem !important;
+  overflow: hidden;
+}
+
+.leaflet-control-zoom.leaflet-bar a {
+  background-color: #ffffff !important;
+  color: #334155 !important;
+  border-bottom-color: #e2e8f0 !important;
+}
+
+.leaflet-control-zoom.leaflet-bar a:hover {
+  background-color: #f8fafc !important;
+  color: #c28e62 !important;
+}
+
+.dark .leaflet-control-zoom.leaflet-bar {
+  border-color: #3f3f46 !important;
+}
+
+.dark .leaflet-control-zoom.leaflet-bar a {
+  background-color: #18181b !important;
+  color: #e4e4e7 !important;
+  border-bottom-color: #3f3f46 !important;
+}
+
+.dark .leaflet-control-zoom.leaflet-bar a:hover {
+  background-color: #27272a !important;
+  color: #d4a379 !important;
+}
+
+.dark .leaflet-control-attribution {
+  background-color: rgba(24, 24, 27, 0.85) !important;
+  color: #a1a1aa !important;
+}
+
+.dark .leaflet-control-attribution a {
+  color: #d4a379 !important;
+}

@@ -7,6 +7,7 @@ import {
   ChevronRight,
   FolderTree,
   Info,
+  KeyRound,
   Layers,
   LayoutTemplate,
   Loader2,
@@ -21,8 +22,9 @@ import { CustomCheckbox } from './CustomCheckbox';
 import { CustomSelect } from './CustomSelect';
 import { TableEmptyRow } from './TableEmptyState';
 import { NewBadge } from './NewBadge';
+import { ModalButton, ModalCloseButton } from './AppModal';
 
-export type TrashEntityType = 'brand' | 'product' | 'category' | 'batch' | 'user' | 'tag_layout';
+export type TrashEntityType = 'brand' | 'product' | 'category' | 'batch' | 'tag' | 'user' | 'tag_layout';
 
 export interface TrashItem {
   id: string;
@@ -47,6 +49,7 @@ export interface TrashCounts {
   product: number;
   category: number;
   batch: number;
+  tag: number;
   user: number;
   tag_layout: number;
 }
@@ -93,6 +96,12 @@ const TYPE_META: Record<
     icon: Layers,
     pillClass: 'bg-[#c28e62]/10 text-[#a67346] dark:text-[#d4a379] border-[#c28e62]/30',
   },
+  tag: {
+    label: 'PIN / Tag QR',
+    shortLabel: 'PIN / Tag',
+    icon: KeyRound,
+    pillClass: 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800/60',
+  },
   user: {
     label: 'Akun Pengguna',
     shortLabel: 'Pengguna',
@@ -125,6 +134,7 @@ const EMPTY_TRASH_COUNTS: TrashCounts = {
   product: 0,
   category: 0,
   batch: 0,
+  tag: 0,
   user: 0,
   tag_layout: 0,
 };
@@ -394,6 +404,7 @@ export const TrashManager: React.FC<TrashManagerProps> = ({
     { value: 'category', label: 'Kategori Produk', badge: String(counts.category) },
     { value: 'product', label: 'Produk SKU', badge: String(counts.product) },
     { value: 'batch', label: 'Batch & Tag QR', badge: String(counts.batch) },
+    { value: 'tag', label: 'PIN / Tag QR', badge: String(counts.tag) },
     { value: 'user', label: 'Akun Pengguna', badge: String(counts.user) },
     { value: 'tag_layout', label: 'Layout Tag', badge: String(counts.tag_layout) },
   ];
@@ -800,12 +811,16 @@ export const TrashManager: React.FC<TrashManagerProps> = ({
           onClick={() => {
             if (!isBulkBusy) setConfirmModal(null);
           }}
-          className="fixed inset-0 bg-black/60 z-[10010] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/60 dark:bg-black/80 z-[10010] flex items-center justify-center p-4 backdrop-blur-sm animate-in fade-in duration-200"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-sm overflow-hidden p-6 mx-4 text-center shadow-2xl animate-in zoom-in-95 duration-200"
+            className="relative bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200/90 dark:border-zinc-700/80 w-full max-w-sm overflow-hidden p-6 mx-4 text-center shadow-2xl animate-in zoom-in-95 duration-200"
           >
+            <ModalCloseButton
+              disabled={isBulkBusy}
+              onClick={() => setConfirmModal(null)}
+            />
             <div className="w-12 h-12 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto mb-4">
               <AlertTriangle size={24} />
             </div>
@@ -827,24 +842,23 @@ export const TrashManager: React.FC<TrashManagerProps> = ({
                   ? `${confirmModal.ids.length} item terpilih akan dihapus selamanya dan tidak dapat dipulihkan.`
                   : `"${confirmModal.item.title}" akan dihapus selamanya dan tidak dapat dipulihkan.`}
             </p>
-            <div className="flex items-center justify-center gap-3">
-              <button
-                type="button"
+            <div className="flex items-center justify-center gap-2.5">
+              <ModalButton
+                variant="secondary"
+                layout="equal"
                 disabled={isBulkBusy}
                 onClick={() => setConfirmModal(null)}
-                className="flex-1 h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50"
               >
                 Batal
-              </button>
-              <button
-                type="button"
-                disabled={isBulkBusy}
+              </ModalButton>
+              <ModalButton
+                variant="danger"
+                layout="equal"
+                isLoading={isBulkBusy}
                 onClick={executeConfirmedDelete}
-                className="flex-1 h-10 px-5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
               >
-                {isBulkBusy && <Loader2 size={14} className="animate-spin" />}
                 <span>Hapus Selamanya</span>
-              </button>
+              </ModalButton>
             </div>
           </div>
         </div>

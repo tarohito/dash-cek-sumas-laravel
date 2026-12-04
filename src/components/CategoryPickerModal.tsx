@@ -7,6 +7,7 @@ import {
   ChevronRight, 
   Check, 
 } from 'lucide-react';
+import { ModalButton, ModalCloseButton } from './AppModal';
 
 export interface CategoryRef {
   id: string;
@@ -160,15 +161,20 @@ export const CategoryPickerModal: React.FC<CategoryPickerModalProps> = ({
 
   return createPortal(
     <div 
-      className="fixed inset-0 z-[10010] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-5 md:p-6 animate-in fade-in duration-200"
+      className="fixed inset-0 z-[10010] bg-slate-900/60 dark:bg-black/80 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-5 md:p-6 animate-in fade-in duration-200"
       onClick={onClose}
     >
       <div 
-        className="bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-800 w-full max-w-5xl h-[90dvh] sm:h-[88dvh] max-h-[860px] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
+        className="relative bg-white dark:bg-zinc-900 rounded-2xl border border-slate-200 dark:border-zinc-800 w-full max-w-5xl h-[90dvh] sm:h-[88dvh] max-h-[860px] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
+        <ModalCloseButton
+          onClick={onClose}
+          ariaLabel="Tutup Modal"
+          positionClassName="top-3 right-3.5 sm:top-3.5 sm:right-4"
+        />
         {/* HEADER MODAL */}
-        <div className="px-4 sm:px-6 py-3.5 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-3 bg-slate-50/50 dark:bg-zinc-800/30 shrink-0">
+        <div className="px-4 sm:px-6 pr-12 py-3.5 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between gap-3 bg-slate-50/50 dark:bg-zinc-800/30 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center shrink-0">
               <Layers size={18} />
@@ -177,15 +183,6 @@ export const CategoryPickerModal: React.FC<CategoryPickerModalProps> = ({
               Pilih Kategori Produk
             </h2>
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-slate-100 dark:bg-zinc-800 hover:bg-slate-200 dark:hover:bg-zinc-700 text-slate-500 dark:text-zinc-400 hover:text-slate-700 dark:hover:text-zinc-200 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-            title="Tutup Modal"
-          >
-            <X size={17} />
-          </button>
         </div>
 
         {/* SEARCH BAR CEPAT */}
@@ -417,21 +414,16 @@ export const CategoryPickerModal: React.FC<CategoryPickerModalProps> = ({
           </div>
 
           <div className="grid grid-cols-2 sm:flex items-center gap-2.5 w-full sm:w-auto sm:self-center shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-            >
+            <ModalButton variant="secondary" onClick={onClose}>
               Batal
-            </button>
-            <button
-              type="button"
+            </ModalButton>
+            <ModalButton
+              variant="primary"
               onClick={handleApply}
               disabled={!previewPath}
-              className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
             >
               Gunakan Kategori Ini
-            </button>
+            </ModalButton>
           </div>
         </div>
 

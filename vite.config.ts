@@ -19,6 +19,12 @@ export default defineConfig({
         },
     },
     server: {
+        host: '127.0.0.1',
+        port: 5173,
+        cors: true,
+        hmr: {
+            host: '127.0.0.1',
+        },
         watch: {
             ignored: ['**/storage/framework/views/**'],
         },

@@ -6,10 +6,12 @@ import {
   Bell,
   Database,
   ChevronUp,
-  ChevronDown
+  ChevronDown,
+  X
 } from 'lucide-react';
 
 import { CustomCheckbox } from './CustomCheckbox';
+import { ModalButton, ModalCloseButton } from './AppModal';
 import { apiFetch } from '../utils/authSession';
 
 interface NumberInputProps {
@@ -1158,8 +1160,16 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
         {/* MODAL KONFIRMASI RESTORE */}
         {isRestoreModalOpen && restoreFile && (
           <div className="fixed inset-0 z-[10010] flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 dark:bg-black/80 backdrop-blur-xs">
-            <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl w-full max-w-md p-5 space-y-4">
-              <div className="space-y-1.5">
+            <div className="relative bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl w-full max-w-md p-5 space-y-4">
+              <ModalCloseButton
+                disabled={isRestoring}
+                onClick={() => {
+                  setIsRestoreModalOpen(false);
+                  setRestoreFile(null);
+                  setRestorePreview(null);
+                }}
+              />
+              <div className="space-y-1.5 pr-10">
                 <h4 className="text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
                   Konfirmasi Pemulihan Database
                 </h4>
@@ -1192,26 +1202,25 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
+              <div className="flex flex-col sm:flex-row items-center justify-end gap-2.5 pt-2">
+                <ModalButton
+                  variant="secondary"
+                  disabled={isRestoring}
                   onClick={() => {
                     setIsRestoreModalOpen(false);
                     setRestoreFile(null);
                     setRestorePreview(null);
                   }}
-                  className="h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center cursor-pointer transition-all whitespace-nowrap active:scale-95"
                 >
                   Batal
-                </button>
-                <button
-                  type="button"
-                  disabled={isRestoring}
+                </ModalButton>
+                <ModalButton
+                  variant="warning"
+                  isLoading={isRestoring}
                   onClick={handleExecuteRestore}
-                  className="h-10 px-5 rounded-full bg-amber-600 hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center cursor-pointer transition-all whitespace-nowrap active:scale-95"
                 >
                   <span>{isRestoring ? 'Memulihkan...' : 'Lanjutkan'}</span>
-                </button>
+                </ModalButton>
               </div>
             </div>
           </div>

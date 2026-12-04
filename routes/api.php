@@ -9,6 +9,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PasswordResetController;
 use App\Http\Controllers\ProductController;
+use App\Http\Controllers\ProjectAttributeController;
 use App\Http\Controllers\QrVerificationController;
 use App\Http\Controllers\RbacController;
 use App\Http\Controllers\ScanController;
@@ -54,10 +55,14 @@ Route::middleware('throttle:api-global')->group(function () {
         Route::get('/batches/{id}/tags', [BatchController::class, 'tags']);
         Route::get('/batches/{id}/all-tags', [BatchController::class, 'allTags'])->middleware('throttle:heavy-ops');
         Route::get('/batches/{id}/summary', [BatchController::class, 'summary']);
+        Route::post('/batches/{id}/tags/delete', [BatchController::class, 'deleteTags']);
+        Route::post('/batches/{id}/tags/deallocate', [BatchController::class, 'deallocateTags']);
         Route::patch('/batches/{id}/redirect-url', [BatchController::class, 'updateRedirectUrl']);
         Route::post('/batches/{id}/allocate', [BatchController::class, 'allocate']);
         Route::post('/batches/{id}/deallocate', [BatchController::class, 'deallocate']);
         Route::put('/batches/{id}/projects', [BatchController::class, 'updateProjects']);
+        Route::get('/project-attributes', [ProjectAttributeController::class, 'index']);
+        Route::put('/project-attributes', [ProjectAttributeController::class, 'update']);
         Route::put('/batches/{id}', [BatchController::class, 'update']);
         Route::delete('/batches/{id}', [BatchController::class, 'destroy']);
 

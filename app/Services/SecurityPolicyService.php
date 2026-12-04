@@ -910,12 +910,32 @@ HTML;
     /**
      * @param iterable<object|array> $scanPoints
      */
-    public static function aggregateScanActivityFromPoints(iterable $scanPoints, string $rangeInput, ?string $brandFilter = null): array
-    {
+    public static function aggregateScanActivityFromPoints(
+        iterable $scanPoints,
+        string $rangeInput,
+        ?string $brandFilter = null,
+        ?string $startDate = null,
+        ?string $endDate = null
+    ): array {
         $range = in_array($rangeInput, ['30d', '12m'], true) ? $rangeInput : '7d';
         $normalizedFilter = strtolower(trim((string) $brandFilter));
         $tz = new \DateTimeZone('Asia/Jakarta');
         $nowDate = new \DateTimeImmutable('now', $tz);
+
+        $parseIsoDay = static function (?string $raw) use ($tz): ?\DateTimeImmutable {
+            $trimmed = trim((string) $raw);
+            if ($trimmed === '') {
+                return null;
+            }
+            $dt = \DateTimeImmutable::createFromFormat('!Y-m-d', $trimmed, $tz);
+            if ($dt && $dt->format('Y-m-d') === $trimmed) {
+                return $dt;
+            }
+            return null;
+        };
+
+        $customStart = $parseIsoDay($startDate);
+        $customEnd = $parseIsoDay($endDate);
 
         $events = [];
         foreach ($scanPoints as $ptObj) {
@@ -961,6 +981,153 @@ HTML;
             }
         }
 
+        $shortDays = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+        $shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agt', 'Sep', 'Okt', 'Nov', 'Des'];
+        $fullMonths = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+        $pickTopBrand = static function (array $counts): string {
+            $top = '-';
+            $max = 0;
+            foreach ($counts as $b => $c) {
+                if ($c > $max) {
+                    $max = $c;
+                    $top = $b;
+                }
+            }
+            return $top;
+        };
+
+        $tallyBucket = static function (int $startTs, int $endTs) use ($events, $pickTopBrand): array {
+            $scans = 0;
+            $valid = 0;
+            $brandMap = [];
+            foreach ($events as $ev) {
+                if ($ev['ts'] >= $startTs && $ev['ts'] < $endTs) {
+                    $scans++;
+                    if ($ev['isValid']) {
+                        $valid++;
+                    }
+                    $brandMap[$ev['brand']] = ($brandMap[$ev['brand']] ?? 0) + 1;
+                }
+            }
+            return [
+                'scans' => $scans,
+                'valid' => $valid,
+                'topBrand' => $pickTopBrand($brandMap),
+            ];
+        };
+
+        // Custom date or date-range aggregation (hourly for 1 day, daily <=45d, weekly <=180d, monthly >180d)
+        if ($customStart !== null || $customEnd !== null) {
+            $startDt = $customStart ?? $customEnd;
+            $endDt = $customEnd ?? $customStart;
+            if ($startDt > $endDt) {
+                [$startDt, $endDt] = [$endDt, $startDt];
+            }
+
+            $dayCount = (int) $startDt->diff($endDt)->days + 1;
+            $buckets = [];
+
+            if ($dayCount === 1) {
+                $dd = $startDt->format('d');
+                $monIdx = (int) $startDt->format('n') - 1;
+                $yyyy = $startDt->format('Y');
+                for ($h = 0; $h < 24; $h++) {
+                    $hourStart = $startDt->setTime($h, 0, 0);
+                    $hourEnd = $hourStart->modify('+1 hour');
+                    $tally = $tallyBucket($hourStart->getTimestamp(), $hourEnd->getTimestamp());
+                    $hh = str_pad((string) $h, 2, '0', STR_PAD_LEFT);
+                    $buckets[] = [
+                        'rangeType' => 'custom_hourly',
+                        'label' => "{$hh}:00",
+                        'fullDate' => "{$dd} {$shortMonths[$monIdx]} {$yyyy} · {$hh}:00–{$hh}:59 WIB",
+                        'scans' => $tally['scans'],
+                        'valid' => $tally['valid'],
+                        'topBrand' => $tally['topBrand'],
+                        'sortOrder' => $h + 1,
+                    ];
+                }
+                return $buckets;
+            }
+
+            if ($dayCount <= 45) {
+                for ($i = 0; $i < $dayCount; $i++) {
+                    $day = $startDt->modify("+{$i} days");
+                    $dayStartTs = $day->getTimestamp();
+                    $tally = $tallyBucket($dayStartTs, $dayStartTs + 86400);
+                    $dd = $day->format('d');
+                    $mm = $day->format('m');
+                    $dow = (int) $day->format('w');
+                    $monIdx = (int) $day->format('n') - 1;
+                    $buckets[] = [
+                        'rangeType' => 'custom_daily',
+                        'label' => $dayCount <= 10 ? "{$shortDays[$dow]} ({$dd}/{$mm})" : "{$dd}/{$mm}",
+                        'fullDate' => "{$dd} {$shortMonths[$monIdx]} {$day->format('Y')}",
+                        'scans' => $tally['scans'],
+                        'valid' => $tally['valid'],
+                        'topBrand' => $tally['topBrand'],
+                        'sortOrder' => $i + 1,
+                    ];
+                }
+                return $buckets;
+            }
+
+            if ($dayCount <= 180) {
+                $endExclusive = $endDt->modify('+1 day');
+                $cursor = $startDt;
+                $idx = 1;
+                while ($cursor < $endExclusive) {
+                    $next = $cursor->modify('+7 days');
+                    if ($next > $endExclusive) {
+                        $next = $endExclusive;
+                    }
+                    $segEndDisplay = $next->modify('-1 day');
+                    $tally = $tallyBucket($cursor->getTimestamp(), $next->getTimestamp());
+                    $d1 = $cursor->format('d');
+                    $m1Num = $cursor->format('m');
+                    $m1 = $shortMonths[(int) $cursor->format('n') - 1];
+                    $d2 = $segEndDisplay->format('d');
+                    $m2Num = $segEndDisplay->format('m');
+                    $m2 = $shortMonths[(int) $segEndDisplay->format('n') - 1];
+                    $buckets[] = [
+                        'rangeType' => 'custom_weekly',
+                        'label' => "{$d1}/{$m1Num}–{$d2}/{$m2Num}",
+                        'fullDate' => "{$d1} {$m1} – {$d2} {$m2} {$segEndDisplay->format('Y')}",
+                        'scans' => $tally['scans'],
+                        'valid' => $tally['valid'],
+                        'topBrand' => $tally['topBrand'],
+                        'sortOrder' => $idx++,
+                    ];
+                    $cursor = $next;
+                }
+                return $buckets;
+            }
+
+            $endExclusive = $endDt->modify('+1 day');
+            $cursor = $startDt->setDate((int) $startDt->format('Y'), (int) $startDt->format('n'), 1);
+            $endMonth = $endDt->setDate((int) $endDt->format('Y'), (int) $endDt->format('n'), 1);
+            $sameYear = $startDt->format('Y') === $endDt->format('Y');
+            $idx = 1;
+            while ($cursor <= $endMonth && $idx <= 60) {
+                $nextMonth = $cursor->modify('+1 month');
+                $bucketStart = $cursor < $startDt ? $startDt : $cursor;
+                $bucketEnd = $nextMonth > $endExclusive ? $endExclusive : $nextMonth;
+                $tally = $tallyBucket($bucketStart->getTimestamp(), $bucketEnd->getTimestamp());
+                $monIdx = (int) $cursor->format('n') - 1;
+                $buckets[] = [
+                    'rangeType' => 'custom_monthly',
+                    'label' => $sameYear ? $shortMonths[$monIdx] : "{$shortMonths[$monIdx]} '{$cursor->format('y')}",
+                    'fullDate' => "{$fullMonths[$monIdx]} {$cursor->format('Y')}",
+                    'scans' => $tally['scans'],
+                    'valid' => $tally['valid'],
+                    'topBrand' => $tally['topBrand'],
+                    'sortOrder' => $idx++,
+                ];
+                $cursor = $nextMonth;
+            }
+            return $buckets;
+        }
+
         $todayStart = $nowDate->setTime(0, 0, 0);
         $anchorDay = $todayStart;
         if (count($events) > 0) {
@@ -979,41 +1146,12 @@ HTML;
             }
         }
 
-        $shortDays = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
-        $shortMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agt', 'Sep', 'Okt', 'Nov', 'Des'];
-        $fullMonths = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-
-        $pickTopBrand = static function (array $counts): string {
-            $top = '-';
-            $max = 0;
-            foreach ($counts as $b => $c) {
-                if ($c > $max) {
-                    $max = $c;
-                    $top = $b;
-                }
-            }
-            return $top;
-        };
-
         if ($range === '7d') {
             $buckets = [];
             for ($i = 6; $i >= 0; $i--) {
                 $day = $anchorDay->modify("-{$i} days");
                 $dayStartTs = $day->getTimestamp();
-                $dayEndTs = $dayStartTs + 86400;
-
-                $scans = 0;
-                $valid = 0;
-                $brandMap = [];
-                foreach ($events as $ev) {
-                    if ($ev['ts'] >= $dayStartTs && $ev['ts'] < $dayEndTs) {
-                        $scans++;
-                        if ($ev['isValid']) {
-                            $valid++;
-                        }
-                        $brandMap[$ev['brand']] = ($brandMap[$ev['brand']] ?? 0) + 1;
-                    }
-                }
+                $tally = $tallyBucket($dayStartTs, $dayStartTs + 86400);
 
                 $dd = $day->format('d');
                 $mm = $day->format('m');
@@ -1023,9 +1161,9 @@ HTML;
                     'rangeType' => '7d',
                     'label' => "{$shortDays[$dow]} ({$dd}/{$mm})",
                     'fullDate' => "{$dd} {$shortMonths[$monIdx]} {$day->format('Y')}",
-                    'scans' => $scans,
-                    'valid' => $valid,
-                    'topBrand' => $pickTopBrand($brandMap),
+                    'scans' => $tally['scans'],
+                    'valid' => $tally['valid'],
+                    'topBrand' => $tally['topBrand'],
                     'sortOrder' => 7 - $i,
                 ];
             }
@@ -1043,19 +1181,7 @@ HTML;
                     ? $endDay->modify('+1 day')
                     : $startDay->modify('+' . (($w + 1) * 6) . ' days');
                 $segEndDisplay = $segEnd->modify('-1 second');
-
-                $scans = 0;
-                $valid = 0;
-                $brandMap = [];
-                foreach ($events as $ev) {
-                    if ($ev['ts'] >= $segStart->getTimestamp() && $ev['ts'] < $segEnd->getTimestamp()) {
-                        $scans++;
-                        if ($ev['isValid']) {
-                            $valid++;
-                        }
-                        $brandMap[$ev['brand']] = ($brandMap[$ev['brand']] ?? 0) + 1;
-                    }
-                }
+                $tally = $tallyBucket($segStart->getTimestamp(), $segEnd->getTimestamp());
 
                 $d1 = $segStart->format('d');
                 $m1 = $shortMonths[(int) $segStart->format('n') - 1];
@@ -1065,9 +1191,9 @@ HTML;
                     'rangeType' => '30d',
                     'label' => 'Periode ' . ($w + 1),
                     'fullDate' => "{$d1} {$m1} – {$d2} {$m2} {$segEndDisplay->format('Y')}",
-                    'scans' => $scans,
-                    'valid' => $valid,
-                    'topBrand' => $pickTopBrand($brandMap),
+                    'scans' => $tally['scans'],
+                    'valid' => $tally['valid'],
+                    'topBrand' => $tally['topBrand'],
                     'sortOrder' => $w + 1,
                 ];
             }
@@ -1079,28 +1205,16 @@ HTML;
         for ($m = 11; $m >= 0; $m--) {
             $monthStart = $baseMonth->modify("-{$m} months");
             $monthEnd = $monthStart->modify('+1 month');
-
-            $scans = 0;
-            $valid = 0;
-            $brandMap = [];
-            foreach ($events as $ev) {
-                if ($ev['ts'] >= $monthStart->getTimestamp() && $ev['ts'] < $monthEnd->getTimestamp()) {
-                    $scans++;
-                    if ($ev['isValid']) {
-                        $valid++;
-                    }
-                    $brandMap[$ev['brand']] = ($brandMap[$ev['brand']] ?? 0) + 1;
-                }
-            }
+            $tally = $tallyBucket($monthStart->getTimestamp(), $monthEnd->getTimestamp());
 
             $monIdx = (int) $monthStart->format('n') - 1;
             $buckets[] = [
                 'rangeType' => '12m',
                 'label' => $shortMonths[$monIdx],
                 'fullDate' => "{$fullMonths[$monIdx]} {$monthStart->format('Y')}",
-                'scans' => $scans,
-                'valid' => $valid,
-                'topBrand' => $pickTopBrand($brandMap),
+                'scans' => $tally['scans'],
+                'valid' => $tally['valid'],
+                'topBrand' => $tally['topBrand'],
                 'sortOrder' => 12 - $m,
             ];
         }
