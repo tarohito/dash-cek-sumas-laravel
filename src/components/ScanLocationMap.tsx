@@ -5,6 +5,7 @@ import {
   Radio, 
   ChevronDown,
   ChevronUp,
+  Search,
   X
 } from 'lucide-react';
 
@@ -34,6 +35,7 @@ export const ScanLocationMap: React.FC<ScanLocationMapProps> = ({
   const [localPoints, setLocalPoints] = useState<ScanPoint[]>([]);
   const [localLoading, setLocalLoading] = useState<boolean>(true);
   const [statusFilter, setStatusFilter] = useState<'all' | ScanSecurityStatus>('all');
+  const [mapSearch, setMapSearch] = useState<string>('');
   const [activePointId, setActivePointId] = useState<string | null>(null);
   const [isLegendOpen, setIsLegendOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true
@@ -76,11 +78,30 @@ export const ScanLocationMap: React.FC<ScanLocationMapProps> = ({
     return { total, valid, repeated, suspicious, totalScans };
   }, [points]);
 
-  // Filtered points based on security status
+  // Filtered points based on security status & search query
   const filteredPoints = useMemo(() => {
-    if (statusFilter === 'all') return points;
-    return points.filter(p => p.status === statusFilter);
-  }, [points, statusFilter]);
+    const q = mapSearch.trim().toLowerCase();
+    return points.filter((p) => {
+      if (statusFilter !== 'all' && p.status !== statusFilter) return false;
+      if (!q) return true;
+      const haystack = [
+        p.city,
+        p.province,
+        p.venue,
+        p.brand,
+        p.productType,
+        p.batchId,
+        p.latestTagId,
+        p.pin,
+        p.deviceInfo,
+        p.anomalyReason,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [points, statusFilter, mapSearch]);
 
   // Helper untuk warna status (3 warna: Hijau Asli, Kuning Berulang, Merah Curiga)
   const getStatusColor = (status: ScanSecurityStatus) => {
@@ -255,6 +276,23 @@ export const ScanLocationMap: React.FC<ScanLocationMapProps> = ({
     });
   }, [filteredPoints, activePointId]);
 
+  // Auto-focus map to matching locations when searching
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map || !mapSearch.trim() || filteredPoints.length === 0) return;
+    if (filteredPoints.length === 1) {
+      const pt = filteredPoints[0];
+      map.flyTo([pt.lat, pt.lng], 10, { duration: 0.8 });
+      const marker = markersRef.current[pt.id];
+      if (marker) {
+        setTimeout(() => marker.openPopup(), 350);
+      }
+      return;
+    }
+    const bounds = L.latLngBounds(filteredPoints.map((pt) => [pt.lat, pt.lng] as [number, number]));
+    map.fitBounds(bounds, { padding: [48, 48], maxZoom: 11 });
+  }, [mapSearch, filteredPoints]);
+
   // Center or focus on a specific location
   const handleFocusPoint = (point: ScanPoint) => {
     const map = mapInstanceRef.current;
@@ -326,83 +364,112 @@ export const ScanLocationMap: React.FC<ScanLocationMapProps> = ({
         </div>
       </div>
 
-      {/* FILTER BAR 3 WARNA STATUS (FULL ROUNDED) */}
+      {/* FILTER BAR 3 WARNA STATUS + PENCARIAN LOKASI */}
       <div className="pt-1">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-full text-xs font-medium overflow-x-auto max-w-full">
-            <button
-              type="button"
-              onClick={() => setStatusFilter('all')}
-              data-tooltip="Semua: Tampilkan semua titik lokasi pemindaian"
-              data-tooltip-pos="top"
-              className={`px-3.5 py-1.5 rounded-full transition-all whitespace-nowrap cursor-pointer ${
-                statusFilter === 'all'
-                  ? 'bg-white dark:bg-zinc-700 text-slate-800 dark:text-zinc-100 font-bold'
-                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'
-              }`}
-            >
-              Semua ({stats.total})
-            </button>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-zinc-800 rounded-full text-xs font-medium overflow-x-auto max-w-full">
+              <button
+                type="button"
+                onClick={() => setStatusFilter('all')}
+                data-tooltip="Semua: Tampilkan semua titik lokasi pemindaian"
+                data-tooltip-pos="top"
+                className={`px-3.5 py-1.5 rounded-full transition-all whitespace-nowrap cursor-pointer ${
+                  statusFilter === 'all'
+                    ? 'bg-white dark:bg-zinc-700 text-slate-800 dark:text-zinc-100 font-bold'
+                    : 'text-slate-600 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-200'
+                }`}
+              >
+                Semua ({stats.total})
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setStatusFilter('valid')}
-              data-tooltip="Asli: Otentikasi normal dan pemindaian sah pertama kali"
-              data-tooltip-pos="top"
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full transition-all whitespace-nowrap cursor-pointer ${
-                statusFilter === 'valid'
-                  ? 'bg-emerald-600 text-white font-bold'
-                  : 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
-              }`}
-            >
-              <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-              <span>Asli ({stats.valid})</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('valid')}
+                data-tooltip="Asli: Otentikasi normal dan pemindaian sah pertama kali"
+                data-tooltip-pos="top"
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full transition-all whitespace-nowrap cursor-pointer ${
+                  statusFilter === 'valid'
+                    ? 'bg-emerald-600 text-white font-bold'
+                    : 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+                <span>Asli ({stats.valid})</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setStatusFilter('repeated')}
-              data-tooltip="Waspada: Pemindaian berulang 2-3x untuk verifikasi berkala"
-              data-tooltip-pos="top"
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full transition-all whitespace-nowrap cursor-pointer ${
-                statusFilter === 'repeated'
-                  ? 'bg-amber-600 text-white font-bold'
-                  : 'text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40'
-              }`}
-            >
-              <span className="w-2 h-2 rounded-full bg-amber-400"></span>
-              <span>Waspada ({stats.repeated})</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('repeated')}
+                data-tooltip="Waspada: Pemindaian berulang 2-3x untuk verifikasi berkala"
+                data-tooltip-pos="top"
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full transition-all whitespace-nowrap cursor-pointer ${
+                  statusFilter === 'repeated'
+                    ? 'bg-amber-600 text-white font-bold'
+                    : 'text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40'
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full bg-amber-400"></span>
+                <span>Waspada ({stats.repeated})</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setStatusFilter('suspicious')}
-              data-tooltip="Palsu: Terdeteksi anomali pemindaian lebih dari 3x"
-              data-tooltip-pos="top"
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full transition-all whitespace-nowrap cursor-pointer ${
-                statusFilter === 'suspicious'
-                  ? 'bg-rose-600 text-white font-bold'
-                  : 'text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
-              }`}
-            >
-              <span className="w-2 h-2 rounded-full bg-rose-400 animate-ping"></span>
-              <span>Palsu ({stats.suspicious})</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => setStatusFilter('suspicious')}
+                data-tooltip="Palsu: Terdeteksi anomali pemindaian lebih dari 3x"
+                data-tooltip-pos="top"
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full transition-all whitespace-nowrap cursor-pointer ${
+                  statusFilter === 'suspicious'
+                    ? 'bg-rose-600 text-white font-bold'
+                    : 'text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full bg-rose-400 animate-ping"></span>
+                <span>Palsu ({stats.suspicious})</span>
+              </button>
+            </div>
+
+            {(statusFilter !== 'all' || mapSearch.trim() !== '' || activePointId !== null) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('all');
+                  setMapSearch('');
+                  handleResetView();
+                }}
+                className="text-xs text-[#c28e62] hover:underline font-semibold cursor-pointer"
+              >
+                Reset Filter
+              </button>
+            )}
           </div>
 
-          {/* Reset filter button if active (seperti di halaman tag qrcode) */}
-          {(statusFilter !== 'all' || activePointId !== null) && (
-            <button
-              type="button"
-              onClick={() => {
-                setStatusFilter('all');
-                handleResetView();
-              }}
-              className="text-xs text-[#c28e62] hover:underline font-semibold cursor-pointer"
-            >
-              Reset Filter
-            </button>
-          )}
+          <div className="relative w-full lg:w-72 xl:w-80">
+            <Search
+              size={14}
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500 pointer-events-none"
+            />
+            <input
+              type="text"
+              value={mapSearch}
+              onChange={(e) => setMapSearch(e.target.value)}
+              placeholder="Cari kota, provinsi, brand, tag, atau PIN..."
+              className="w-full pl-9 pr-8 py-2 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full text-xs text-slate-700 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:border-[#c28e62] transition-colors"
+            />
+            {mapSearch && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMapSearch('');
+                  handleResetView();
+                }}
+                aria-label="Hapus pencarian peta"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 cursor-pointer"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

@@ -235,7 +235,12 @@ class BatchController extends Controller
             $query->where(function ($q) use ($escaped) {
                 $q->whereRaw("LOWER(pin) LIKE ? ESCAPE '!'", [$escaped])
                     ->orWhereRaw("LOWER(tagNumber) LIKE ? ESCAPE '!'", [$escaped])
-                    ->orWhereRaw("LOWER(COALESCE(project, '')) LIKE ? ESCAPE '!'", [$escaped]);
+                    ->orWhereRaw("LOWER(COALESCE(project, '')) LIKE ? ESCAPE '!'", [$escaped])
+                    ->orWhereRaw("LOWER(COALESCE(specs, '')) LIKE ? ESCAPE '!'", [$escaped])
+                    ->orWhereRaw("LOWER(COALESCE(codeType, '')) LIKE ? ESCAPE '!'", [$escaped])
+                    ->orWhereRaw("LOWER(COALESCE(prodCode, '')) LIKE ? ESCAPE '!'", [$escaped])
+                    ->orWhereRaw("LOWER(COALESCE(warranty, '')) LIKE ? ESCAPE '!'", [$escaped])
+                    ->orWhereRaw("LOWER(COALESCE(note, '')) LIKE ? ESCAPE '!'", [$escaped]);
             });
         }
         if ($status !== 'all') {

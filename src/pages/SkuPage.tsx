@@ -162,7 +162,7 @@ export const SkuPage: React.FC<SkuPageProps> = ({
               <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
               <input
                 type="text"
-                placeholder="Cari SKU, brand, kategori, atau deskripsi..."
+                placeholder="Cari nama SKU, kode SKU, brand, kategori, atau deskripsi..."
                 value={skuSearch}
                 onChange={(e) => {
                   setSkuSearch(e.target.value);

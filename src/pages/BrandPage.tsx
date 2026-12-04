@@ -101,7 +101,7 @@ export const BrandPage: React.FC<BrandPageProps> = ({
               <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
               <input
                 type="text"
-                placeholder="Cari merk, pemilik, deskripsi, atau kategori..."
+                placeholder="Cari merk, pemilik, email, tipe bisnis (B2B/Retail), atau deskripsi..."
                 value={brandSearch}
                 onChange={(e) => {
                   setBrandSearch(e.target.value);

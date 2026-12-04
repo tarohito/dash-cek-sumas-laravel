@@ -133,25 +133,83 @@ export const CategoryManager: React.FC<CategoryManagerProps> = ({ currentRole = 
     fetchCategories();
   }, []);
 
-  // Matching category hierarchy for global search
+  // Matching category hierarchy for global search (matches name & specSchema labels, includes ancestors + descendants)
   const matchingCategoryIds = useMemo(() => {
     const q = globalSearch.trim().toLowerCase();
     if (!q) return null;
 
+    const byId = new Map<string, CategoryItem>(categories.map((c) => [c.id, c]));
     const matched = new Set<string>();
-    categories.forEach(cat => {
-      if (cat.name.toLowerCase().includes(q)) {
+    const directHits: CategoryItem[] = [];
+
+    categories.forEach((cat) => {
+      const nameHit = cat.name.toLowerCase().includes(q);
+      const specHit =
+        Array.isArray(cat.specSchema) &&
+        cat.specSchema.some(
+          (f: any) =>
+            String(f?.label || '').toLowerCase().includes(q) ||
+            String(f?.key || '').toLowerCase().includes(q)
+        );
+      if (nameHit || specHit) {
+        directHits.push(cat);
         matched.add(cat.id);
-        // Include its parents if any
-        if (cat.parentId) {
-          matched.add(cat.parentId);
-          const parent = categories.find(c => c.id === cat.parentId);
-          if (parent?.parentId) matched.add(parent.parentId);
+        let curr = cat.parentId ? byId.get(cat.parentId) : undefined;
+        while (curr) {
+          matched.add(curr.id);
+          curr = curr.parentId ? byId.get(curr.parentId) : undefined;
         }
       }
     });
+
+    // Also include direct descendants when a parent category itself matched so browsing stays intuitive
+    directHits.forEach((hit) => {
+      if (hit.level === 1) {
+        categories.forEach((c) => {
+          if (c.parentId === hit.id) {
+            matched.add(c.id);
+            categories.forEach((c3) => {
+              if (c3.parentId === c.id) matched.add(c3.id);
+            });
+          }
+        });
+      } else if (hit.level === 2) {
+        categories.forEach((c3) => {
+          if (c3.parentId === hit.id) matched.add(c3.id);
+        });
+      }
+    });
+
     return matched;
   }, [categories, globalSearch]);
+
+  // Auto-select matching Level 1 & Level 2 branch during search so nested results appear immediately
+  useEffect(() => {
+    if (!matchingCategoryIds) return;
+    const matchingL1 = categories.filter((c) => c.level === 1 && matchingCategoryIds.has(c.id));
+    if (matchingL1.length === 0) return;
+
+    const nextL1Id =
+      selectedLevel1Id && matchingCategoryIds.has(selectedLevel1Id)
+        ? selectedLevel1Id
+        : matchingL1[0].id;
+    if (nextL1Id !== selectedLevel1Id) {
+      setSelectedLevel1Id(nextL1Id);
+    }
+
+    const matchingL2 = categories.filter(
+      (c) => c.level === 2 && c.parentId === nextL1Id && matchingCategoryIds.has(c.id)
+    );
+    if (matchingL2.length > 0) {
+      const currentL2Valid =
+        selectedLevel2Id && matchingL2.some((c) => c.id === selectedLevel2Id);
+      if (!currentL2Valid) {
+        setSelectedLevel2Id(matchingL2[0].id);
+      }
+    } else if (selectedLevel2Id) {
+      setSelectedLevel2Id(null);
+    }
+  }, [matchingCategoryIds, categories, selectedLevel1Id, selectedLevel2Id]);
 
   // Filtered lists for each column
   const level1List = useMemo(() => {

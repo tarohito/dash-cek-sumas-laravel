@@ -1489,6 +1489,8 @@ export default function App() {
   const [hoveredTagInfo, setHoveredTagInfo] = useState<{ tag: BatchTagRecord; rect: DOMRect } | null>(null);
   const [hoveredTagQrUrl, setHoveredTagQrUrl] = useState<string>('');
   const hoveredTagQrCacheRef = useRef<Map<string, string>>(new Map());
+  const batchDetailSeqRef = useRef<number>(0);
+  const tagSearchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
   const [dropdownPos, setDropdownPos] = useState({ top: 0, left: 0 });
   const [dropdownDirection, setDropdownDirection] = useState<'up' | 'down'>('down');
@@ -3655,6 +3657,7 @@ export default function App() {
   };
 
   const loadBatchDetailData = async (batchId: string, page = 1, search = '', filter = 'all') => {
+    const seq = ++batchDetailSeqRef.current;
     setIsTagsLoading(true);
     setTagsLoadError(null);
     try {
@@ -3665,6 +3668,8 @@ export default function App() {
         api.getBatchSummary(batchId),
         api.getBatchTags(batchId, page, 96, search, statusParam, projectParam)
       ]);
+
+      if (seq !== batchDetailSeqRef.current) return;
 
       if (summaryRes) {
         const nextProjects = Array.isArray(summaryRes.projects) ? summaryRes.projects : [];
@@ -3694,6 +3699,7 @@ export default function App() {
         if (!filterProjectStillExists) {
           setTagProjectFilter('all');
           const fallbackTagsRes = await api.getBatchTags(batchId, 1, 96, search, 'all', 'all');
+          if (seq !== batchDetailSeqRef.current) return;
           if (fallbackTagsRes) {
             setCurrentTags(fallbackTagsRes.tags || []);
             setTagsPage(fallbackTagsRes.page || 1);
@@ -3709,10 +3715,13 @@ export default function App() {
         setTagsTotalPages(tagsRes.totalPages || 1);
       }
     } catch (err: any) {
+      if (seq !== batchDetailSeqRef.current) return;
       console.error('Gagal memuat data batch:', err);
       setTagsLoadError(err?.message || 'Koneksi ke server terputus saat memuat daftar tag.');
     } finally {
-      setIsTagsLoading(false);
+      if (seq === batchDetailSeqRef.current) {
+        setIsTagsLoading(false);
+      }
     }
   };
 
@@ -3720,12 +3729,28 @@ export default function App() {
     setHoveredTagInfo(null);
     setTagSearch(val);
     setTagsPage(1);
-    if (activeBatch) {
-      loadBatchDetailData(activeBatch.id, 1, val, tagProjectFilter);
+    if (tagSearchDebounceRef.current) {
+      clearTimeout(tagSearchDebounceRef.current);
+      tagSearchDebounceRef.current = null;
     }
+    if (!activeBatch) return;
+    const batchId = activeBatch.id;
+    const currentFilter = tagProjectFilter;
+    if (val.trim() === '') {
+      loadBatchDetailData(batchId, 1, '', currentFilter);
+      return;
+    }
+    tagSearchDebounceRef.current = setTimeout(() => {
+      tagSearchDebounceRef.current = null;
+      loadBatchDetailData(batchId, 1, val, currentFilter);
+    }, 220);
   };
 
   const handleTagFilterChange = (filter: string) => {
+    if (tagSearchDebounceRef.current) {
+      clearTimeout(tagSearchDebounceRef.current);
+      tagSearchDebounceRef.current = null;
+    }
     setHoveredTagInfo(null);
     setTagProjectFilter(filter);
     setTagsPage(1);
@@ -3736,6 +3761,10 @@ export default function App() {
 
   const handleTagPageChange = (newPage: number) => {
     if (newPage < 1 || newPage > tagsTotalPages) return;
+    if (tagSearchDebounceRef.current) {
+      clearTimeout(tagSearchDebounceRef.current);
+      tagSearchDebounceRef.current = null;
+    }
     setHoveredTagInfo(null);
     setTagsPage(newPage);
     if (activeBatch) {
@@ -5449,15 +5478,26 @@ export default function App() {
       list = list.filter((b) => managedBrandNameSet.has((b.brand || '').trim().toLowerCase()));
     }
 
-    // Filter pencarian: Batch ID, SKU, Brand, Proyek
+    // Filter pencarian: Batch ID, SKU, Brand, Proyek, Spesifikasi, Status, Tanggal, URL, Tipe QR
     const q = batchSearch.toLowerCase().trim();
     if (q) {
       list = list.filter(b => {
-        const matchId = (b.batchId || '').toLowerCase().includes(q);
-        const matchSku = (b.sku || '').toLowerCase().includes(q);
-        const matchBrand = (b.brand || '').toLowerCase().includes(q);
-        const matchProject = (b.project || '').toLowerCase().includes(q);
-        return matchId || matchSku || matchBrand || matchProject;
+        const qrTypeLabel = b.qrType === 'static' ? 'statis static' : 'dinamis dynamic';
+        const haystack = [
+          b.batchId,
+          b.sku,
+          b.brand,
+          b.project,
+          b.specs,
+          b.status,
+          b.date,
+          b.redirectUrl,
+          qrTypeLabel,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(q);
       });
     }
 
@@ -5531,10 +5571,13 @@ export default function App() {
         if (!matchId && !matchName) return false;
       }
 
-      const matchSearch = !q || 
-        b.name.toLowerCase().includes(q) ||
-        b.ownerName.toLowerCase().includes(q) ||
-        (b.description && b.description.toLowerCase().includes(q));
+      const matchSearch = !q ||
+        (b.name || '').toLowerCase().includes(q) ||
+        (b.ownerName || '').toLowerCase().includes(q) ||
+        ((b as any).ownerEmail || '').toLowerCase().includes(q) ||
+        (b.businessType || '').toLowerCase().includes(q) ||
+        (b.status || '').toLowerCase().includes(q) ||
+        (b.description || '').toLowerCase().includes(q);
       
       const matchStatus = brandFilterStatus === 'all' || b.status === brandFilterStatus;
 
@@ -5578,12 +5621,25 @@ export default function App() {
   const filteredUsers = React.useMemo(() => {
     const q = userSearch.toLowerCase().trim();
     const qUsername = q.replace(/^@+/, '');
+    const brandsByOwnerId = new Map<string, string[]>();
+    brands.forEach((b) => {
+      if (b.ownerId) {
+        const arr = brandsByOwnerId.get(b.ownerId) || [];
+        arr.push(b.name);
+        brandsByOwnerId.set(b.ownerId, arr);
+      }
+    });
+
     const matched = users.filter(u => {
-      const matchSearch = !q || 
-        u.name.toLowerCase().includes(q) ||
+      const ownedBrandNames = (brandsByOwnerId.get(u.id) || []).join(' ').toLowerCase();
+      const matchSearch = !q ||
+        (u.name || '').toLowerCase().includes(q) ||
         (u.username && u.username.toLowerCase().includes(qUsername)) ||
-        u.email.toLowerCase().includes(q) ||
-        u.role.toLowerCase().includes(q);
+        (u.email || '').toLowerCase().includes(q) ||
+        (u.phone && u.phone.toLowerCase().includes(q)) ||
+        (u.role || '').toLowerCase().includes(q) ||
+        (u.status || '').toLowerCase().includes(q) ||
+        (ownedBrandNames !== '' && ownedBrandNames.includes(q));
       
       const matchRole = userFilterRole === 'all' || u.role === userFilterRole;
       return matchSearch && matchRole;
@@ -5619,7 +5675,7 @@ export default function App() {
       }
       return 0;
     });
-  }, [users, userSearch, userFilterRole, userSortBy, currentUser]);
+  }, [users, brands, userSearch, userFilterRole, userSortBy, currentUser]);
 
   const totalUserPages = Math.ceil(filteredUsers.length / userPerPage) || 1;
   const currentUsers = React.useMemo(() => {
@@ -5646,9 +5702,11 @@ export default function App() {
 
       const matchSearch = !q ||
         (p.sku && p.sku.toLowerCase().includes(q)) ||
+        (p.skuCode && p.skuCode.toLowerCase().includes(q)) ||
         (p.brandName && p.brandName.toLowerCase().includes(q)) ||
         (p.category && p.category.toLowerCase().includes(q)) ||
-        (p.description && p.description.toLowerCase().includes(q));
+        (p.description && p.description.toLowerCase().includes(q)) ||
+        (p.isB2B ? 'b2b' : 'retail').includes(q);
 
       const matchBrand = skuFilterBrand === 'all' || 
         p.brandId === skuFilterBrand || 
@@ -6295,7 +6353,7 @@ export default function App() {
                 <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
                 <input
                   type="text"
-                  placeholder="Cari nama, username, email, atau peran..."
+                  placeholder="Cari nama, username, email, telepon, peran, atau brand..."
                   value={userSearch}
                   onChange={(e) => {
                     setUserSearch(e.target.value);
@@ -8470,14 +8528,28 @@ export default function App() {
                         {/* Baris 2.5: Tag & PIN Teralokasi Langsung di Kartu Proyek (Sama Interaktif Seperti Daftar Tag) */}
                         {Array.isArray(proj.allocatedTags) &&
                           proj.allocatedTags.length > 0 && (() => {
-                            const visibleTags = proj.allocatedTags;
+                            const projectMetaMatched = Boolean(
+                              projectQuery &&
+                              [proj.name, proj.specs, proj.codeType, proj.prodCode, proj.warranty, proj.note, proj.date].some(
+                                (f) => String(f || '').toLowerCase().includes(projectQuery)
+                              )
+                            );
+                            const matchingProjectTags = projectQuery
+                              ? proj.allocatedTags.filter((t: any) =>
+                                  [t?.pin, t?.tagNumber].some((v) => String(v || '').toLowerCase().includes(projectQuery))
+                                )
+                              : proj.allocatedTags;
+                            const isPinFilteredInCard = Boolean(projectQuery && !projectMetaMatched && matchingProjectTags.length > 0);
+                            const visibleTags = isPinFilteredInCard ? matchingProjectTags : proj.allocatedTags;
                             const lockedByOtherKind = selectedTagKind === 'available';
                             const canSelectProjectTag = !lockedByOtherKind && (canAllocateBatch || canDeleteBatch);
                             return (
                               <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-zinc-800/80">
                                 <div className="flex items-center justify-between gap-2 mb-2">
                                   <span className="text-[10px] font-medium uppercase tracking-wide text-slate-400 dark:text-zinc-500">
-                                    Tag Teralokasi ({proj.count})
+                                    {isPinFilteredInCard
+                                      ? `Tag Teralokasi (${visibleTags.length} cocok dari ${proj.count})`
+                                      : `Tag Teralokasi (${proj.count})`}
                                   </span>
                                   {(canAllocateBatch || canDeleteBatch) && (
                                     <span className="text-[11px] text-slate-400 dark:text-zinc-500">
