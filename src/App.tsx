@@ -8081,7 +8081,7 @@ export default function App() {
                                 }
                               }}
                               onMouseEnter={(e) => {
-                                if (!isFinePointerDevice()) return;
+                                if (!isFinePointerDevice() || e.buttons === 1) return;
                                 const rect = e.currentTarget.getBoundingClientRect();
                                 setHoveredTagInfo({ tag, rect });
                               }}
@@ -8356,7 +8356,7 @@ export default function App() {
                                             toggleTagSelection(fullTag);
                                           }}
                                           onMouseEnter={(e) => {
-                                            if (!isFinePointerDevice()) return;
+                                            if (!isFinePointerDevice() || e.buttons === 1) return;
                                             const rect = e.currentTarget.getBoundingClientRect();
                                             setHoveredTagInfo({ tag: fullTag, rect });
                                           }}

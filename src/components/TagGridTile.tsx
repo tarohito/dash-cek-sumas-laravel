@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Check } from 'lucide-react';
 
 export interface TagGridTileProps {
@@ -18,6 +18,7 @@ export interface TagGridTileProps {
 
 /**
  * Reusable QR tag grid tile shared between Daftar Tag and Alokasi Proyek.
+ * Supports drag-selecting PIN or Tag ID text for copy-paste without triggering accidental tile selection.
  */
 export const TagGridTile: React.FC<TagGridTileProps> = ({
   pin,
@@ -33,6 +34,8 @@ export const TagGridTile: React.FC<TagGridTileProps> = ({
   onMouseEnter,
   onMouseLeave,
 }) => {
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+
   const tileStateClass =
     isSelected && isAllocated
       ? 'bg-slate-700 dark:bg-zinc-700 border-[#c28e62] ring-2 ring-[#c28e62] text-white scale-[1.02] z-10'
@@ -56,16 +59,41 @@ export const TagGridTile: React.FC<TagGridTileProps> = ({
       ? 'text-emerald-700/75 dark:text-emerald-300/75'
       : 'text-slate-500 dark:text-zinc-400';
 
+  const selectionHighlightClass = isSelected
+    ? 'selection:bg-white/30 selection:text-white'
+    : 'selection:bg-[#c28e62]/30 selection:text-slate-900 dark:selection:text-white';
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const start = pointerDownPosRef.current;
+    pointerDownPosRef.current = null;
+
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 4) {
+      return;
+    }
+
+    const selectedText = typeof window !== 'undefined' ? window.getSelection()?.toString().trim() : '';
+    if (selectedText) {
+      return;
+    }
+
+    onClick?.(e);
+  };
+
   return (
     <div
-      onClick={onClick}
+      onPointerDown={handlePointerDown}
+      onClick={handleClick}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
-      className={`relative flex flex-col items-center justify-center py-1.5 px-1.5 rounded-lg border text-center font-mono select-none transition-all w-full ${cursorClass} ${tileStateClass}`}
+      className={`relative flex flex-col items-center justify-center py-1.5 px-1.5 rounded-lg border text-center font-mono transition-all w-full ${cursorClass} ${tileStateClass}`}
     >
       {isSelected && (
         <span
-          className={`absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full flex items-center justify-center border transition-colors ${
+          className={`absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full flex items-center justify-center border transition-colors select-none pointer-events-none ${
             isAllocated
               ? 'bg-[#c28e62] border-white dark:border-zinc-900 text-white'
               : 'bg-white dark:bg-zinc-900 border-[#c28e62] dark:border-[#d4a379] text-[#c28e62] dark:text-[#d4a379]'
@@ -75,12 +103,12 @@ export const TagGridTile: React.FC<TagGridTileProps> = ({
         </span>
       )}
       <span
-        className={`font-kode-mono font-bold leading-[1.15] tracking-tight tabular-nums truncate w-full ${pinTextClass}`}
+        className={`font-kode-mono font-bold leading-[1.15] tracking-tight tabular-nums truncate max-w-full select-text cursor-text ${selectionHighlightClass} ${pinTextClass}`}
       >
         {pin}
       </span>
       <span
-        className={`font-mono font-medium leading-[1.15] tracking-tight truncate w-full mt-0.5 ${idTextClass} ${idSubtextClass}`}
+        className={`font-mono font-medium leading-[1.15] tracking-tight truncate max-w-full mt-0.5 select-text cursor-text ${selectionHighlightClass} ${idTextClass} ${idSubtextClass}`}
       >
         {tagNumber}
       </span>
