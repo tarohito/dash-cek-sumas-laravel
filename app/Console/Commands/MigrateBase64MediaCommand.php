@@ -53,6 +53,7 @@ class MigrateBase64MediaCommand extends Command
         }
 
         $this->info("Selesai. Total gambar dipindahkan dari database: {$totalConverted}");
+
         return self::SUCCESS;
     }
 }

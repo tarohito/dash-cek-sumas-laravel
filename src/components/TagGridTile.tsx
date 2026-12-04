@@ -65,10 +65,10 @@ export const TagGridTile: React.FC<TagGridTileProps> = ({
     >
       {isSelected && (
         <span
-          className={`absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full flex items-center justify-center border ${
+          className={`absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full flex items-center justify-center border transition-colors ${
             isAllocated
               ? 'bg-[#c28e62] border-white dark:border-zinc-900 text-white'
-              : 'bg-white border-[#c28e62] text-[#c28e62]'
+              : 'bg-white dark:bg-zinc-900 border-[#c28e62] dark:border-[#d4a379] text-[#c28e62] dark:text-[#d4a379]'
           }`}
         >
           <Check size={9} strokeWidth={3} />

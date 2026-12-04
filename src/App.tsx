@@ -136,20 +136,20 @@ import { TagActionModal } from './components/TagActionModal';
 import { TagGridTile } from './components/TagGridTile';
 import { FloatingWhatsAppButton, type SupportContactConfig } from './components/FloatingWhatsAppButton';
 
-const ScanLocationMap = lazy(() =>
-  import('./components/ScanLocationMap').then((m) => ({ default: m.ScanLocationMap }))
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
 );
-const ScanActivityChart = lazy(() =>
-  import('./components/ScanActivityChart').then((m) => ({ default: m.ScanActivityChart }))
+const BrandPage = lazy(() =>
+  import('./pages/BrandPage').then((m) => ({ default: m.BrandPage }))
 );
-const ScanDetailModal = lazy(() =>
-  import('./components/ScanDetailModal').then((m) => ({ default: m.ScanDetailModal }))
+const SkuPage = lazy(() =>
+  import('./pages/SkuPage').then((m) => ({ default: m.SkuPage }))
+);
+const ScanTelemetryPage = lazy(() =>
+  import('./pages/ScanTelemetryPage').then((m) => ({ default: m.ScanTelemetryPage }))
 );
 const CategoryManager = lazy(() =>
   import('./components/CategoryManager').then((m) => ({ default: m.CategoryManager }))
-);
-const CreateSkuPage = lazy(() =>
-  import('./components/CreateSkuPage').then((m) => ({ default: m.CreateSkuPage }))
 );
 const SettingsManager = lazy(() =>
   import('./components/SettingsManager').then((m) => ({ default: m.SettingsManager }))
@@ -173,6 +173,19 @@ const TagStickerPreview = lazy(() =>
   import('./components/TagStickerPreview').then((m) => ({ default: m.TagStickerPreview }))
 );
 import {
+  BusinessTypeBadge,
+  CustomSelect,
+  TablePagination,
+  b2bBrandsRegistry,
+  isB2BBatch,
+  isSumasBatch,
+  registerB2BBrand,
+  type CustomSelectOption,
+  type TablePaginationProps,
+} from './components/AppControls';
+import { SumasEmblem, SumasLogo } from './components/SumasBrandLogos';
+export { BusinessTypeBadge, b2bBrandsRegistry, isB2BBatch, isSumasBatch, registerB2BBrand };
+import {
   computeSheetGrid,
   getBuiltInTemplates,
   getSelectedTagTemplateId,
@@ -184,6 +197,21 @@ import {
 } from './utils/tagLayoutTemplate';
 import { compressAndConvertToWebP } from './utils/imageOptimizer';
 import { apiFetch, clearStoredSessionToken, setCsrfToken } from './utils/authSession';
+import { api } from './services/api';
+import type {
+  AuditLogItem,
+  BatchProjectSummary,
+  BatchRecord,
+  BatchTagRecord,
+  BrandItem,
+  CategoryItem,
+  DashboardStats,
+  NotificationItem,
+  ProductItem,
+  ScanPoint,
+  ScanStats,
+  UserItem,
+} from './types/models';
 import { UsernameField, type UsernameFieldStatus } from './components/UsernameField';
 import {
   slugifyUsername as buildUsernameSlug,
@@ -197,529 +225,6 @@ import {
 } from './utils/avatar';
 
 // Helper tanggal & badge "Baru" kini dikelola terpusat di ./components/NewBadge.tsx
-
-// Registry untuk mendeteksi brand B2B yang berhak alokasi proyek (dinamis berdasarkan businessType di master database)
-export const b2bBrandsRegistry = new Set<string>();
-export const registerB2BBrand = (brandName: string, isB2B: boolean) => {
-  const normalized = brandName.trim().toLowerCase();
-  if (isB2B) {
-    b2bBrandsRegistry.add(normalized);
-  } else {
-    b2bBrandsRegistry.delete(normalized);
-  }
-};
-
-export const isB2BBatch = (batch?: { brand?: string; isB2B?: number | boolean } | null): boolean => {
-  if (!batch) return false;
-  if (batch.isB2B === 1 || batch.isB2B === true) return true;
-  if (batch.isB2B === 0 || batch.isB2B === false) return false;
-  if (!batch.brand) return false;
-  const normalized = batch.brand.trim().toLowerCase();
-  return b2bBrandsRegistry.has(normalized);
-};
-
-export const isSumasBatch = isB2BBatch;
-
-// ==========================================
-// BADGE MODEL BISNIS (B2B VS RETAIL) - FULL ROUNDED TANPA ICON
-// ==========================================
-export const BusinessTypeBadge: React.FC<{ 
-  type?: string | null; 
-  brandName?: string | null;
-  isB2B?: boolean | number | null;
-  size?: 'sm' | 'md';
-  className?: string;
-}> = ({ 
-  type, 
-  brandName,
-  isB2B: isB2BProp,
-  size = 'sm',
-  className = ''
-}) => {
-  const isB2B = isB2BProp !== undefined && isB2BProp !== null
-    ? Boolean(isB2BProp)
-    : (type === 'B2B' || (brandName ? b2bBrandsRegistry.has(brandName.trim().toLowerCase()) : false));
-
-  const sizeClasses = size === 'md' 
-    ? 'px-3.5 py-1 text-xs' 
-    : 'px-3 py-1 text-xs';
-
-  return isB2B ? (
-    <span className={`inline-flex items-center justify-center rounded-full font-bold tracking-wider uppercase bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/70 select-none shadow-2xs ${sizeClasses} ${className}`}>
-      B2B
-    </span>
-  ) : (
-    <span className={`inline-flex items-center justify-center rounded-full font-bold tracking-wider uppercase bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200 dark:border-purple-800/70 select-none shadow-2xs ${sizeClasses} ${className}`}>
-      Retail
-    </span>
-  );
-};
-
-// ==========================================
-// KOMPONEN CUSTOM SELECT (REUSABLE)
-// ==========================================
-interface CustomSelectOption {
-  value: string;
-  label: string;
-  sublabel?: string;
-  badge?: string;
-  avatar?: string | null;
-  isNew?: boolean;
-}
-
-const CustomSelect = ({ 
-  value, 
-  onChange, 
-  options, 
-  placeholder,
-  searchPlaceholder: customSearchPlaceholder,
-  className = '',
-  buttonClassName,
-  searchable = true,
-  minDropdownWidth
-}: { 
-  value: any; 
-  onChange: (val: any) => void; 
-  options: CustomSelectOption[]; 
-  placeholder: string;
-  searchPlaceholder?: string;
-  className?: string;
-  buttonClassName?: string;
-  searchable?: boolean;
-  minDropdownWidth?: number;
-}) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const [pos, setPos] = useState({ top: 0, left: 0, width: 0 });
-  const [direction, setDirection] = useState<'up' | 'down'>('down');
-  const [searchQuery, setSearchQuery] = useState('');
-  const buttonRef = useRef<HTMLDivElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-
-  const calculatePosition = () => {
-    if (!buttonRef.current) return;
-    const rect = buttonRef.current.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const minW = minDropdownWidth ?? 220;
-    const dropdownW = Math.min(Math.max(rect.width, minW), window.innerWidth - 20);
-    const estimatedHeight = Math.min(options.length * 44 + 68, 320);
-    
-    if (spaceBelow < estimatedHeight && rect.top > estimatedHeight) {
-      setDirection('up');
-      setPos({ top: rect.top - 6, left: rect.left, width: dropdownW });
-    } else {
-      setDirection('down');
-      setPos({ top: rect.bottom + 6, left: rect.left, width: dropdownW });
-    }
-  };
-
-  const toggleDropdown = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (isOpen) {
-      setIsOpen(false);
-      setSearchQuery('');
-      return;
-    }
-    
-    calculatePosition();
-    setSearchQuery('');
-    setIsOpen(true);
-  };
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleUpdate = () => calculatePosition();
-    window.addEventListener('resize', handleUpdate);
-    window.addEventListener('scroll', handleUpdate, true);
-    return () => {
-      window.removeEventListener('resize', handleUpdate);
-      window.removeEventListener('scroll', handleUpdate, true);
-    };
-  }, [isOpen, options.length, minDropdownWidth]);
-
-  useEffect(() => {
-    if (isOpen && searchable) {
-      const isFinePointer =
-        typeof window !== 'undefined' &&
-        window.matchMedia('(hover: hover) and (pointer: fine)').matches;
-      if (!isFinePointer) return;
-      const timer = setTimeout(() => {
-        searchInputRef.current?.focus();
-      }, 50);
-      return () => clearTimeout(timer);
-    }
-  }, [isOpen, searchable]);
-
-  const selectedOpt = options.find(o => o.value === value);
-
-  const filteredOptions = options.filter(opt => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase().trim();
-    return (opt.label && opt.label.toLowerCase().includes(q)) ||
-           (opt.sublabel && opt.sublabel.toLowerCase().includes(q)) ||
-           (opt.badge && opt.badge.toLowerCase().includes(q));
-  });
-
-  const cleanPlaceholder = (placeholder || '')
-    .replace(/^(Pilih|Semua|Urutkan)\s+/i, '')
-    .replace(/^-+\s*|\s*-+$/g, '')
-    .trim();
-  const searchPlaceholder = customSearchPlaceholder || (cleanPlaceholder ? `Cari ${cleanPlaceholder}...` : 'Cari pilihan...');
-
-  return (
-    <div className={className || 'w-full'}>
-      <div 
-        ref={buttonRef}
-        onClick={toggleDropdown}
-        className={`cursor-pointer flex items-center justify-between select-none transition-colors duration-200 ${
-          buttonClassName || `w-full bg-white dark:bg-zinc-800 border ${isOpen ? 'border-[#c28e62]' : 'border-slate-300 dark:border-zinc-600'} rounded-full px-4 sm:px-5 py-2.5 text-xs sm:text-sm text-slate-700 dark:text-zinc-200 hover:border-[#c28e62] dark:hover:border-[#c28e62]`
-        }`}
-      >
-        <div className="flex items-center gap-2 min-w-0 pr-2">
-          {selectedOpt?.avatar ? (
-            <img 
-              src={selectedOpt.avatar} 
-              alt={selectedOpt.label} 
-              onError={(e) => {
-                const el = e.currentTarget;
-                el.onerror = null;
-                el.src = getInitialsAvatar(selectedOpt.label, selectedOpt.value || selectedOpt.label);
-              }}
-              className="w-5 h-5 rounded-full object-cover flex-shrink-0" 
-            />
-          ) : selectedOpt?.sublabel ? (
-            <div
-              className="w-5 h-5 rounded-full text-white flex items-center justify-center font-bold text-[10px] flex-shrink-0"
-              style={{ backgroundColor: getAvatarColorCss(selectedOpt.value || selectedOpt.label) }}
-            >
-              {getInitials(selectedOpt.label)}
-            </div>
-          ) : null}
-          <span className={selectedOpt ? 'font-medium truncate' : 'text-slate-400 dark:text-zinc-500 truncate'}>
-            {selectedOpt ? (selectedOpt.sublabel ? `${selectedOpt.label} (${selectedOpt.sublabel})` : selectedOpt.label) : placeholder}
-          </span>
-          {selectedOpt?.isNew && <NewBadge force size="xs" />}
-          {selectedOpt?.badge && (
-            <span className="hidden sm:inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60 flex-shrink-0">
-              {selectedOpt.badge}
-            </span>
-          )}
-        </div>
-        <ChevronDown size={15} className={`text-slate-400 dark:text-zinc-400 transition-transform duration-200 flex-shrink-0 ${isOpen ? 'rotate-180' : ''}`} />
-      </div>
-
-      {isOpen && createPortal(
-        <>
-          {/* BACKDROP PALING ATAS */}
-          <div 
-            className="fixed inset-0 z-[999990]" 
-            onClick={(e) => { e.stopPropagation(); setIsOpen(false); setSearchQuery(''); }}
-          />
-          {/* MENU DROPDOWN PALING ATAS DENGAN SHADOW & MAX-H */}
-          <div 
-            className={`fixed z-[999991] bg-white dark:bg-zinc-800 rounded-2xl border border-[#c28e62]/30 dark:border-zinc-600 p-2 animate-in fade-in zoom-in-95 duration-150 overflow-y-auto max-h-80 flex flex-col shadow-2xl ${
-              direction === 'up' ? '-translate-y-full origin-bottom' : 'origin-top'
-            }`}
-            style={{ 
-              top: pos.top, 
-              left: Math.max(10, Math.min(pos.left, window.innerWidth - pos.width - 14)), 
-              width: pos.width 
-            }}
-          >
-            {/* FITUR PENCARIAN DI DALAM MENU DROPDOWN */}
-            {searchable && (
-              <div className="p-1.5 pb-2 border-b border-slate-100 dark:border-zinc-700/80 mb-1 sticky top-0 bg-white dark:bg-zinc-800 z-30">
-                <div className="relative">
-                  <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
-                  <input
-                    ref={searchInputRef}
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    onClick={(e) => e.stopPropagation()}
-                    placeholder={searchPlaceholder}
-                    className="w-full pl-8 pr-7 py-1.5 bg-slate-50 dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-full text-xs text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:border-[#c28e62] focus:ring-1 focus:ring-[#c28e62]/30"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); setSearchQuery(''); }}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-300 cursor-pointer p-0.5"
-                      title="Hapus pencarian"
-                    >
-                      <X size={12} />
-                    </button>
-                  )}
-                </div>
-                {searchQuery && (
-                  <div className="mt-1 px-1 flex items-center justify-between text-[10px] text-slate-400 dark:text-zinc-500">
-                    <span>{filteredOptions.length} opsi ditemukan</span>
-                  </div>
-                )}
-              </div>
-            )}
-            
-            {filteredOptions.length === 0 ? (
-              <div className="p-4 text-center text-xs text-slate-400 dark:text-zinc-500">
-                {searchQuery ? `Tidak ada pilihan "${searchQuery}"` : 'Tidak ada pilihan data.'}
-              </div>
-            ) : (
-              filteredOptions.map((opt) => (
-                <div
-                  key={opt.value}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onChange(opt.value);
-                    setIsOpen(false);
-                    setSearchQuery('');
-                  }}
-                  className={`px-3.5 py-2 text-xs sm:text-sm cursor-pointer transition-colors flex items-center justify-between gap-2.5 rounded-full my-0.5 select-none ${value === opt.value ? 'bg-[#fcf7f3] dark:bg-zinc-700/80 text-[#c28e62] font-bold' : 'text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-700 hover:text-[#c28e62] dark:hover:text-[#c28e62]'}`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    {opt.avatar ? (
-                      <img 
-                        src={opt.avatar} 
-                        alt={opt.label} 
-                        onError={(e) => {
-                          const el = e.currentTarget;
-                          el.onerror = null;
-                          el.src = getInitialsAvatar(opt.label, opt.value || opt.label);
-                        }}
-                        className="w-6 h-6 rounded-full object-cover flex-shrink-0 border border-slate-200 dark:border-zinc-700" 
-                      />
-                    ) : opt.sublabel ? (
-                      <div
-                        className="w-6 h-6 rounded-full text-white flex items-center justify-center font-bold text-[10px] flex-shrink-0"
-                        style={{ backgroundColor: getAvatarColorCss(opt.value || opt.label) }}
-                      >
-                        {getInitials(opt.label)}
-                      </div>
-                    ) : null}
-                    <div className="min-w-0">
-                      <div className="truncate font-semibold">{opt.label}</div>
-                      {opt.sublabel && (
-                        <div className="text-[11px] text-slate-400 dark:text-zinc-400 truncate">{opt.sublabel}</div>
-                      )}
-                    </div>
-                  </div>
-                  {(opt.isNew || opt.badge) && (
-                    <div className="flex items-center gap-1.5 flex-shrink-0">
-                      {opt.isNew && <NewBadge force size="xs" />}
-                      {opt.badge && (
-                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-zinc-700 text-slate-600 dark:text-zinc-300 border border-slate-200 dark:border-zinc-600 whitespace-nowrap">
-                          {opt.badge}
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        </>,
-        document.body
-      )}
-    </div>
-  );
-};
-
-// ==========================================
-// HIGH PERFORMANCE TABLE PAGINATION (SLICING & VIRTUAL WINDOWING)
-// ==========================================
-interface TablePaginationProps {
-  currentPage: number;
-  totalPages: number;
-  totalItems: number;
-  itemsPerPage: number;
-  onPageChange: (page: number) => void;
-  onItemsPerPageChange?: (items: number) => void;
-  itemName?: string;
-}
-
-const TablePagination: React.FC<TablePaginationProps> = ({
-  currentPage,
-  totalPages,
-  totalItems,
-  itemsPerPage,
-  onPageChange,
-  onItemsPerPageChange,
-  itemName = 'data'
-}) => {
-  if (totalItems === 0) return null;
-
-  const startIdx = (currentPage - 1) * itemsPerPage + 1;
-  const endIdx = Math.min(currentPage * itemsPerPage, totalItems);
-
-  // Sliding window of max 5 page buttons
-  const getPageNumbers = () => {
-    if (totalPages <= 5) {
-      return Array.from({ length: totalPages }, (_, i) => i + 1);
-    }
-    if (currentPage <= 3) {
-      return [1, 2, 3, 4, 5];
-    }
-    if (currentPage >= totalPages - 2) {
-      return [totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
-    }
-    return [currentPage - 2, currentPage - 1, currentPage, currentPage + 1, currentPage + 2];
-  };
-
-  const pageNumbers = getPageNumbers();
-
-  return (
-    <div className="px-4 sm:px-6 py-4 sm:py-5 border-t border-slate-100 dark:border-zinc-800 flex flex-col md:flex-row items-center justify-between gap-3 bg-white dark:bg-zinc-900 rounded-b-2xl">
-      <div className="flex flex-wrap items-center gap-3 text-xs sm:text-sm text-slate-500 dark:text-zinc-400">
-        <span>
-          Menampilkan <strong className="text-slate-800 dark:text-zinc-200">{startIdx.toLocaleString('id-ID')}</strong> - <strong className="text-slate-800 dark:text-zinc-200">{endIdx.toLocaleString('id-ID')}</strong> dari <strong className="text-[#c28e62]">{totalItems.toLocaleString('id-ID')}</strong> {itemName}
-        </span>
-
-        {onItemsPerPageChange && (
-          <div className="flex items-center gap-2 pl-2.5 border-l border-slate-200 dark:border-zinc-700">
-            <span className="text-[11px] font-medium text-slate-400 dark:text-zinc-500">Baris:</span>
-            <CustomSelect
-              value={String(itemsPerPage)}
-              onChange={(val) => {
-                onItemsPerPageChange(Number(val));
-                onPageChange(1);
-              }}
-              placeholder={String(itemsPerPage)}
-              className="w-auto"
-              searchable={false}
-              minDropdownWidth={84}
-              buttonClassName="bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 hover:border-[#c28e62] dark:hover:border-[#c28e62] rounded-full px-2.5 py-1 text-xs text-slate-700 dark:text-zinc-200 cursor-pointer flex items-center justify-between gap-1.5 transition-colors select-none font-semibold"
-              options={[
-                { value: '10', label: '10' },
-                { value: '25', label: '25' },
-                { value: '50', label: '50' },
-                { value: '100', label: '100' },
-              ]}
-            />
-          </div>
-        )}
-      </div>
-
-      {totalPages > 1 && (
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => onPageChange(1)}
-            disabled={currentPage === 1}
-            data-tooltip="Halaman Pertama"
-            data-tooltip-pos="top"
-            className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-full border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-xs font-bold"
-          >
-            «
-          </button>
-          <button
-            type="button"
-            onClick={() => onPageChange(currentPage - 1)}
-            disabled={currentPage === 1}
-            className="px-3 py-1 sm:py-1.5 border border-slate-200 dark:border-zinc-700 rounded-full text-xs text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          >
-            Prev
-          </button>
-
-          {pageNumbers[0] > 1 && (
-            <span className="px-1 text-xs text-slate-400 dark:text-zinc-500">...</span>
-          )}
-
-          {pageNumbers.map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => onPageChange(p)}
-              className={`w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-full text-xs font-semibold transition-all cursor-pointer ${
-                currentPage === p
-                  ? 'bg-[#c28e62] text-white'
-                  : 'border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-400 hover:bg-slate-100 dark:hover:bg-zinc-800'
-              }`}
-            >
-              {p}
-            </button>
-          ))}
-
-          {pageNumbers[pageNumbers.length - 1] < totalPages && (
-            <span className="px-1 text-xs text-slate-400 dark:text-zinc-500">...</span>
-          )}
-
-          <button
-            type="button"
-            onClick={() => onPageChange(currentPage + 1)}
-            disabled={currentPage === totalPages}
-            className="px-3 py-1 sm:py-1.5 border border-slate-200 dark:border-zinc-700 rounded-full text-xs text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          >
-            Next
-          </button>
-          <button
-            type="button"
-            onClick={() => onPageChange(totalPages)}
-            disabled={currentPage === totalPages}
-            data-tooltip="Halaman Terakhir"
-            data-tooltip-pos="top"
-            className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-full border border-slate-200 dark:border-zinc-700 text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-xs font-bold"
-          >
-            »
-          </button>
-        </div>
-      )}
-    </div>
-  );
-};
-
-// ==========================================
-// LOGO SUMAS (HORIZONTAL - BRAND ASSET)
-// ==========================================
-const SumasLogo = ({ className = "h-8 w-auto" }: { className?: string }) => (
-  <svg 
-    xmlns="http://www.w3.org/2000/svg" 
-    viewBox="0 0 105.06 26.73" 
-    className={className} 
-    role="img"
-    aria-label="SUMAS Logo"
-  >
-    <g>
-      {/* Emblem & Laurel Wreath in Brand Warm Gold / Bronze */}
-      <path className="fill-[#c2986b]" d="M20.92,13.75l-.7-1.05C18.27,9.82,15.9,7.29,15.9,4.52A4.21,4.21,0,0,1,16.72,2a3,3,0,0,1,1-.77A3.3,3.3,0,0,1,19.13,1a2.24,2.24,0,0,1,2,.91,5.74,5.74,0,0,1,.92,2,6.9,6.9,0,0,1,.25,2h1V.39h-1c-.05.51-.15.77-.29.8A1.09,1.09,0,0,1,21.33,1,5.3,5.3,0,0,0,19.09,0,3.93,3.93,0,0,0,16,1,5.65,5.65,0,0,0,14.46,3.7a7,7,0,0,0-.07,2.67c.74,3.59,3.35,6.87,5.3,9.87h0l-1.14,2.32L11.85,5.88H9v.67h1V19.77a10.18,10.18,0,0,1-1-.67A10.82,10.82,0,0,1,6.31,16,10.47,10.47,0,0,1,4.9,11.36a10.61,10.61,0,0,1,.71-4.77.37.37,0,0,0,0-.11,3.08,3.08,0,0,0,.44-1A11.06,11.06,0,0,1,7.86,3,2.36,2.36,0,0,0,9.05,2,2.57,2.57,0,0,0,9,.2,2.52,2.52,0,0,0,7.55,1.29,2.32,2.32,0,0,0,7.48,2.9c.36-.63.62-1.07.91-1.52.18-.26.25-.2.14.1s-.4.92-.65,1.41l-.08,0A11.07,11.07,0,0,0,6.17,5.06s0-.06,0-.09A3.53,3.53,0,0,0,5,2.69,3.54,3.54,0,0,0,3.85,5a3.27,3.27,0,0,0,.92,2c.06-1,.1-1.71.19-2.45,0-.44.18-.4.22,0a19.35,19.35,0,0,1,.08,2.34A10.85,10.85,0,0,0,4.64,9.5a3.17,3.17,0,0,0-.55-1.37A4.42,4.42,0,0,0,1.21,6.67a4.5,4.5,0,0,0,.51,3.19,4,4,0,0,0,2.45,1.38C3.49,10.18,3,9.43,2.54,8.62c-.27-.48-.11-.55.26-.14a26.38,26.38,0,0,1,1.76,2.25c0,.22,0,.44,0,.66a10.45,10.45,0,0,0,.32,2.09,3.72,3.72,0,0,0-1.35-1.11A4.92,4.92,0,0,0,0,12.56a4.85,4.85,0,0,0,2.22,2.75,4.46,4.46,0,0,0,3.08,0c-1.23-.64-2.1-1.08-3-1.6-.52-.31-.4-.46.17-.27A28.49,28.49,0,0,1,5.18,14.5a10.38,10.38,0,0,0,.72,1.67,11.42,11.42,0,0,0,.71,1.13,4,4,0,0,0-1.25-.44A6.23,6.23,0,0,0,1,18.24a6.3,6.3,0,0,0,3.65,2.7,5.75,5.75,0,0,0,3.82-1c-1.73-.4-3-.68-4.22-1-.75-.21-.65-.44.13-.39A35.34,35.34,0,0,1,8,19c.22.21.44.41.66.59a11.75,11.75,0,0,0,2.66,1.63c.34.15.63.24.82.31l.05,0v-.7c-.16-.06-.37-.12-.62-.23l-.4-.18V9.61l6.32,12h.61l2.18-4.37A8.75,8.75,0,0,1,22,22.08,5.22,5.22,0,0,1,21,24.85a3,3,0,0,1-1.06.83,2.37,2.37,0,0,1-1.2.3,3.35,3.35,0,0,1-1.35-.33,3.15,3.15,0,0,1-.91-.73,3.67,3.67,0,0,1-.58-1,8.47,8.47,0,0,1-.37-1.07,11.88,11.88,0,0,1-.2-1.37c0-.34,0-.71,0-.71h-.93v5.69h.95c0-.49.13-.74.31-.77a1.44,1.44,0,0,1,.75.2,4.77,4.77,0,0,0,2.32.8,3.53,3.53,0,0,0,2-.4,4.1,4.1,0,0,0,1.34-1,5.24,5.24,0,0,0,.9-1.4,9.29,9.29,0,0,0,.63-3,12,12,0,0,0-2.11-6.22C21.34,14.42,21.14,14.09,20.92,13.75Zm-3,7.43h-.13L11.13,8.66V8.11l.2.36L17.94,21h0Zm4.64.77a5.68,5.68,0,0,1-1,3l-.1.11.11-.1c-.08.09-.17.17-.26.26l.1-.12a5.62,5.62,0,0,0,1-3c.1-1.69-.72-3.46-1.86-5.31-.19-.31-.4-.63-.61-1-.32-.49-.66-1-1-1.48-1.73-2.55-3.53-5.2-4.12-8.06a6.47,6.47,0,0,1,.07-2.5,5.17,5.17,0,0,1,1.39-2.51l.07-.06A5.26,5.26,0,0,0,15,3.64a6.47,6.47,0,0,0-.07,2.5c.59,2.86,2.39,5.5,4.13,8.06l1,1.41c.21.32.42.64.61,1C21.79,18.44,22.63,20.24,22.52,22Z" />
-      <path className="fill-[#c2986b]" d="M18.06,4.28a2.29,2.29,0,0,0,.65,1.45c0-.67,0-1.06.06-1.72,0-.31.14-.34.16,0,.05.67.07,1,.13,1.74a2.24,2.24,0,0,0,.66-1.45,3,3,0,0,0-.86-1.75A3,3,0,0,0,18.06,4.28Z" />
-      <path className="fill-[#c2986b]" d="M31.64,16.86a4,4,0,0,0-1.25.44,11.42,11.42,0,0,0,.71-1.13,10.38,10.38,0,0,0,.72-1.67,27.45,27.45,0,0,1,2.69-1.08c.57-.19.68,0,.16.27-.88.52-1.74,1-3,1.6a4.46,4.46,0,0,0,3.08,0A4.89,4.89,0,0,0,37,12.56a4.92,4.92,0,0,0-3.53-.19,3.72,3.72,0,0,0-1.35,1.11,10.45,10.45,0,0,0,.32-2.09c0-.22,0-.44,0-.66A26.38,26.38,0,0,1,34.2,8.48c.37-.41.53-.34.25.14-.46.81-.94,1.56-1.62,2.62a4,4,0,0,0,2.45-1.38,4.5,4.5,0,0,0,.51-3.19A4.45,4.45,0,0,0,32.9,8.13a3.15,3.15,0,0,0-.54,1.37,10.86,10.86,0,0,0-.63-2.57c0-.83,0-1.64.08-2.34.05-.43.18-.47.23,0,.08.74.13,1.45.19,2.45a3.27,3.27,0,0,0,.92-2A3.54,3.54,0,0,0,32,2.69,3.57,3.57,0,0,0,30.81,5s0,.06,0,.09A11.48,11.48,0,0,0,29.2,2.94l-.08,0c-.25-.49-.48-1-.65-1.41s0-.36.14-.1c.29.45.54.89.91,1.52a2.38,2.38,0,0,0-.07-1.61A2.55,2.55,0,0,0,28,.2,2.51,2.51,0,0,0,28,2a2.31,2.31,0,0,0,1.18,1,10.78,10.78,0,0,1,1.77,2.5,3.06,3.06,0,0,0,.43,1l.06.11a10.61,10.61,0,0,1,.71,4.77A10.6,10.6,0,0,1,30.69,16,11,11,0,0,1,28,19.1c-.3.23-.58.42-.86.6V6.55h1V5.88H24.79L21.2,13.17h0c.22.33.43.66.62,1l3-5.95V20.8h0v.7l.06,0c.19-.07.47-.16.82-.31a12,12,0,0,0,2.66-1.63c.22-.18.44-.38.66-.59a34.65,34.65,0,0,1,3.61-.46c.78,0,.87.18.13.39-1.27.36-2.49.64-4.23,1a5.79,5.79,0,0,0,3.83,1A6.3,6.3,0,0,0,36,18.24,6.23,6.23,0,0,0,31.64,16.86ZM25.19,7.71l.19-.35V20.59l-.19.07Z" />
-
-      {/* SUMAS Typography: Dark Navy in light mode, clean white in dark mode */}
-      <path className="fill-[#242156] dark:fill-white transition-colors" d="M48.26,18.71a5.26,5.26,0,0,1-3.84,1.34A6.67,6.67,0,0,1,40.65,19a2.89,2.89,0,0,1,0,.63c-.05.2-.26.3-.6.3V15.41h.65q.36,4,3.66,4a3.64,3.64,0,0,0,1.53-.31A2.31,2.31,0,0,0,47,15.89a5.41,5.41,0,0,0-2.46-1.75c-1.39-.6-2.21-1-2.46-1.1a3.35,3.35,0,0,1-2-2.95A2.94,2.94,0,0,1,41,8a4.9,4.9,0,0,1,3.62-1.3A7,7,0,0,1,48,7.52a1.45,1.45,0,0,1,0-.4c.06-.22.26-.33.61-.33v3.77H48a3.29,3.29,0,0,0-.6-2,3.29,3.29,0,0,0-2.76-1.23,3.8,3.8,0,0,0-1.34.23,2,2,0,0,0-1.4,2,2,2,0,0,0,.26,1,4.92,4.92,0,0,0,2.41,1.68c1.41.62,2.25,1,2.52,1.15a3.47,3.47,0,0,1,2.07,3.08A3.13,3.13,0,0,1,48.26,18.71Z" />
-      <path className="fill-[#242156] dark:fill-white transition-colors" d="M50.48,6.9h5.28v.56h-1.7v7.39a8.16,8.16,0,0,0,.3,2.38,3.08,3.08,0,0,0,3.32,2.22,4.36,4.36,0,0,0,.51,0q3.11-.32,3.11-4.5V7.46H59.57V6.9h4.21v.56H62.05v7.33A9.48,9.48,0,0,1,61.82,17c-.54,2.06-2.07,3.1-4.6,3.1q-5,0-5-5.07V7.46H50.48Z" />
-      <path className="fill-[#242156] dark:fill-white transition-colors" d="M80.72,7.46H79V19.27h1.16a.83.83,0,0,1,.22,0c.23,0,.34.22.34.53H75.55v-.56h1.72V8.84l-5,11.1h-.45L67.12,10v9.27h1.16a.78.78,0,0,1,.22,0c.23,0,.34.22.34.53H64.53v-.56h1.73V7.46H64.53V6.9h3.09l5,10.54L77.27,6.9h3.45Z" />
-      <path className="fill-[#242156] dark:fill-white transition-colors" d="M89.93,19.83v-.56h1.4l-1.62-4.18h-4.5l-1.62,4.18h1.06a.76.76,0,0,1,.21,0c.23,0,.35.22.35.53H81.37v-.56h1.36L87.56,6.9h.8l4.93,12.37H94a.78.78,0,0,1,.22,0c.23,0,.35.22.35.53ZM87.45,9.25l-2,5.22h4Z" />
-      <path className="fill-[#242156] dark:fill-white transition-colors" d="M104.14,18.71a5.26,5.26,0,0,1-3.84,1.34A6.67,6.67,0,0,1,96.53,19a2.89,2.89,0,0,1,0,.63c0,.2-.26.3-.6.3V15.41h.65q.36,4,3.66,4a3.64,3.64,0,0,0,1.53-.31,2.31,2.31,0,0,0,1.19-3.25,5.41,5.41,0,0,0-2.46-1.75c-1.4-.6-2.21-1-2.46-1.1a3.35,3.35,0,0,1-2-2.95A2.94,2.94,0,0,1,96.83,8a4.9,4.9,0,0,1,3.62-1.3,7,7,0,0,1,3.45.84,1.45,1.45,0,0,1,0-.4c.06-.22.26-.33.61-.33v3.77h-.65a3.29,3.29,0,0,0-.6-2,3.29,3.29,0,0,0-2.76-1.23,3.8,3.8,0,0,0-1.34.23,2,2,0,0,0-1.4,2,2,2,0,0,0,.26,1,4.92,4.92,0,0,0,2.41,1.68c1.41.62,2.25,1,2.52,1.15a3.47,3.47,0,0,1,2.07,3.08A3.13,3.13,0,0,1,104.14,18.71Z" />
-    </g>
-  </svg>
-);
-
-// ==========================================
-// EMBLEM SUMAS (HANYA SIMBOL LAUREL & S - TANPA TEKS & TANPA BG LINGKARAN)
-// ==========================================
-const SumasEmblem = ({ className = "h-7 w-auto" }: { className?: string }) => (
-  <svg 
-    xmlns="http://www.w3.org/2000/svg" 
-    viewBox="0 0 37 26.73" 
-    className={className} 
-    role="img"
-    aria-label="SUMAS Emblem"
-  >
-    <path className="fill-[#c2986b]" d="M28.13,6.55h-1V20.77l1,0v.65H24.78v-.68h0V8.21L18.12,21.58h-.61l-6.33-12V20.77l1,0v.65H9v-.68h1V6.55H9V5.88h2.85l6.7,12.69L24.79,5.88h3.34Z"/>
-    <path className="fill-[#c2986b]" d="M15.9,4.52A4.14,4.14,0,0,1,16.72,2a2.79,2.79,0,0,1,1-.77A3.33,3.33,0,0,1,19.12,1a2.26,2.26,0,0,1,2,.91,5.58,5.58,0,0,1,.91,2,7.11,7.11,0,0,1,.26,2h1V.39h-1c-.05.51-.15.77-.29.8A1.09,1.09,0,0,1,21.33,1,5.42,5.42,0,0,0,19.09,0,3.93,3.93,0,0,0,16,1,5.57,5.57,0,0,0,14.46,3.7a6.83,6.83,0,0,0-.07,2.67c1.26,6.08,7.87,11.29,7.58,15.71A5.24,5.24,0,0,1,21,24.84a3,3,0,0,1-1.06.84,2.41,2.41,0,0,1-1.2.3,3.27,3.27,0,0,1-1.35-.33,3,3,0,0,1-.91-.73,3.71,3.71,0,0,1-.59-1,10.34,10.34,0,0,1-.36-1.07,10,10,0,0,1-.2-1.37,4.89,4.89,0,0,1,0-.71h-.93v5.68h.95c0-.48.12-.74.31-.76a1.39,1.39,0,0,1,.74.2,4.86,4.86,0,0,0,2.32.8,3.49,3.49,0,0,0,2-.4,4,4,0,0,0,1.35-1A5.11,5.11,0,0,0,23,23.91a9.17,9.17,0,0,0,.63-3c0-2.71-1.33-5.15-3.41-8.25C18.27,9.82,15.9,7.29,15.9,4.52Z"/>
-    <path className="fill-[#c2986b]" d="M4.41,18.49a38.65,38.65,0,0,1,4.24.57,5.76,5.76,0,0,0-3.29-2.2A6.23,6.23,0,0,0,1,18.24a6.26,6.26,0,0,0,3.65,2.69,5.75,5.75,0,0,0,3.82-1c-1.73-.4-3-.68-4.22-1C3.53,18.66,3.63,18.44,4.41,18.49Z"/>
-    <path className="fill-[#c2986b]" d="M2.49,13.42a30.36,30.36,0,0,1,3.09,1.25,4.52,4.52,0,0,0-2.05-2.3A4.92,4.92,0,0,0,0,12.56a4.85,4.85,0,0,0,2.22,2.75,4.46,4.46,0,0,0,3.08,0c-1.23-.64-2.1-1.08-3-1.6C1.8,13.38,1.92,13.23,2.49,13.42Z"/>
-    <path className="fill-[#c2986b]" d="M2.8,8.48a26.8,26.8,0,0,1,1.87,2.4,4,4,0,0,0-.58-2.75A4.42,4.42,0,0,0,1.21,6.67a4.5,4.5,0,0,0,.51,3.19,4.1,4.1,0,0,0,2.45,1.38C3.49,10.18,3,9.43,2.54,8.62,2.27,8.14,2.43,8.07,2.8,8.48Z"/>
-    <path className="fill-[#c2986b]" d="M5.18,4.59A18.67,18.67,0,0,1,5.26,7a3.17,3.17,0,0,0,.92-2A3.53,3.53,0,0,0,5,2.69,3.54,3.54,0,0,0,3.85,5a3.27,3.27,0,0,0,.92,2c.06-1,.1-1.71.19-2.45C5,4.12,5.14,4.16,5.18,4.59Z"/>
-    <path className="fill-[#c2986b]" d="M8.53,1.48A15.27,15.27,0,0,1,7.8,3.05,2.3,2.3,0,0,0,9.05,2,2.57,2.57,0,0,0,9,.2,2.52,2.52,0,0,0,7.55,1.29,2.32,2.32,0,0,0,7.48,2.9c.36-.63.62-1.07.91-1.52C8.56,1.12,8.64,1.18,8.53,1.48Z"/>
-    <path className="fill-[#c2986b]" d="M12.21,20.8c-.16-.06-.37-.12-.62-.23A10.93,10.93,0,0,1,9,19.1,10.82,10.82,0,0,1,6.31,16,10.47,10.47,0,0,1,4.9,11.36a10.61,10.61,0,0,1,.71-4.77A11.4,11.4,0,0,1,7.88,3s.12-.08.06-.13-.14.06-.14.06A11.43,11.43,0,0,0,5.41,6.51a11.22,11.22,0,0,0,.49,9.66,11.32,11.32,0,0,0,2.78,3.37,11.75,11.75,0,0,0,2.66,1.63c.34.15.63.24.82.31l.05,0Z"/>
-    <path className="fill-[#c2986b]" d="M18.77,4c0,.66-.06,1-.06,1.72a2.34,2.34,0,0,1-.65-1.45,3,3,0,0,1,.8-1.75,3,3,0,0,1,.86,1.75,2.24,2.24,0,0,1-.66,1.45C19,5,19,4.66,18.93,4,18.91,3.67,18.79,3.7,18.77,4Z"/>
-    <path className="fill-[#c2986b]" d="M32.59,18.49a38.33,38.33,0,0,0-4.24.57,5.76,5.76,0,0,1,3.29-2.2A6.23,6.23,0,0,1,36,18.24a6.26,6.26,0,0,1-3.65,2.69,5.79,5.79,0,0,1-3.83-1c1.74-.4,3-.68,4.23-1C33.46,18.66,33.37,18.44,32.59,18.49Z"/>
-    <path className="fill-[#c2986b]" d="M34.51,13.42a30.36,30.36,0,0,0-3.09,1.25,4.48,4.48,0,0,1,2-2.3,4.92,4.92,0,0,1,3.53.19,4.88,4.88,0,0,1-2.23,2.75,4.43,4.43,0,0,1-3.07,0c1.23-.64,2.09-1.08,3-1.6C35.19,13.38,35.08,13.23,34.51,13.42Z"/>
-    <path className="fill-[#c2986b]" d="M34.2,8.48a26.8,26.8,0,0,0-1.87,2.4,4.05,4.05,0,0,1,.57-2.75,4.45,4.45,0,0,1,2.89-1.46,4.5,4.5,0,0,1-.51,3.19,4.15,4.15,0,0,1-2.45,1.38c.68-1.06,1.16-1.81,1.62-2.62C34.73,8.14,34.57,8.07,34.2,8.48Z"/>
-    <path className="fill-[#c2986b]" d="M31.81,4.59A23.08,23.08,0,0,0,31.73,7a3.27,3.27,0,0,1-.92-2A3.57,3.57,0,0,1,32,2.69,3.54,3.54,0,0,1,33.15,5a3.27,3.27,0,0,1-.92,2c-.06-1-.11-1.71-.19-2.45C32,4.12,31.86,4.16,31.81,4.59Z"/>
-    <path className="fill-[#c2986b]" d="M28.47,1.48a15.27,15.27,0,0,0,.73,1.57A2.3,2.3,0,0,1,28,2,2.51,2.51,0,0,1,28,.2a2.55,2.55,0,0,1,1.48,1.09,2.38,2.38,0,0,1,.07,1.61c-.37-.63-.62-1.07-.91-1.52C28.43,1.12,28.36,1.18,28.47,1.48Z"/>
-    <path className="fill-[#c2986b]" d="M24.78,20.8c.17-.06.38-.12.63-.23A10.71,10.71,0,0,0,30.69,16a10.6,10.6,0,0,0,1.41-4.59,10.61,10.61,0,0,0-.71-4.77A11.4,11.4,0,0,0,29.12,3s-.12-.08-.07-.13.15.06.15.06a11.41,11.41,0,0,1,2.38,3.57,10.86,10.86,0,0,1,.86,4.87,10.9,10.9,0,0,1-1.35,4.79,11.3,11.3,0,0,1-2.77,3.37,12,12,0,0,1-2.66,1.63c-.35.15-.63.24-.82.31l-.06,0Z"/>
-  </svg>
-);
 
 export default function App() {
   // STATE UNTUK MENU AKTIF
@@ -827,401 +332,14 @@ export default function App() {
 
   // Modal Edit URL Pengalihan Dinamis Pasca-Cetak
   const [isEditUrlModalOpen, setIsEditUrlModalOpen] = useState(false);
-  const [batchToEditUrl, setBatchToEditUrl] = useState<any>(null);
+  const [batchToEditUrl, setBatchToEditUrl] = useState<BatchRecord | null>(null);
   const [editRedirectUrlInput, setEditRedirectUrlInput] = useState('');
   const [editQrTypeInput, setEditQrTypeInput] = useState<'dynamic' | 'static'>('dynamic');
   const [editRequirePinInput, setEditRequirePinInput] = useState(true);
   const [editEnableGpsInput, setEditEnableGpsInput] = useState(true);
   const [isUpdatingUrl, setIsUpdatingUrl] = useState(false);
 
-  interface UserItem {
-    id: string;
-    name: string;
-    username?: string;
-    email: string;
-    phone?: string;
-    role: string;
-    avatar?: string | null;
-    status?: 'Aktif' | 'Nonaktif';
-    createdAt?: string;
-  }
-
-  interface BrandItem {
-    id: string;
-    name: string;
-    logo: string | null;
-    ownerId: string;
-    ownerName: string;
-    ownerEmail?: string;
-    ownerRole?: string;
-    description: string;
-    businessType?: 'B2B' | 'Retail';
-    status: 'Aktif' | 'Nonaktif';
-    createdAt: string;
-  }
-
-  interface ProductItem {
-    id: string;
-    brandId: string;
-    brandName: string;
-    sku: string;
-    skuCode?: string;
-    category: string;
-    description?: string;
-    image?: string;
-    isB2B?: number | boolean;
-    createdAt?: string;
-  }
-
   const currentActorRef = useRef<{ id: string; name: string } | null>(null);
-
-  const parseApiResponse = async (res: Response, fallbackError: string) => {
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const serverMsg =
-        (data && typeof data.error === 'string' && data.error) ||
-        (data && typeof data.message === 'string' && data.message) ||
-        fallbackError;
-      throw new Error(serverMsg);
-    }
-    return data;
-  };
-
-  // HELPER API UNTUK SQLITE (Otentikasi murni berbasis cookie HttpOnly)
-  const api = {
-    async getAuthMe() {
-      const res = await apiFetch('/api/auth/me');
-      return parseApiResponse(res, 'Gagal memeriksa sesi aktif');
-    },
-    async login(identifier: string, password: string) {
-      const res = await apiFetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier, password }),
-      });
-      return parseApiResponse(res, 'Email/username atau kata sandi tidak valid.');
-    },
-    async logout() {
-      const res = await apiFetch('/api/auth/logout', { method: 'POST' });
-      return parseApiResponse(res, 'Gagal keluar dari sesi');
-    },
-    async getBatches() {
-      const res = await apiFetch('/api/batches');
-      return parseApiResponse(res, 'Gagal memuat batch');
-    },
-    async createBatch(batch: any) {
-      const res = await apiFetch('/api/batches', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(batch),
-      });
-      return parseApiResponse(res, 'Gagal membuat batch');
-    },
-    async updateBatch(id: string, updates: any) {
-      const res = await apiFetch(`/api/batches/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updates),
-      });
-      return parseApiResponse(res, 'Gagal memperbarui batch');
-    },
-    async updateBatchRedirectUrl(id: string, payload: { redirectUrl: string; qrType?: string; requirePin?: boolean; enableGps?: boolean }) {
-      const res = await apiFetch(`/api/batches/${id}/redirect-url`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return parseApiResponse(res, 'Gagal memperbarui URL Pengalihan QR');
-    },
-    async deleteBatch(id: string) {
-      const res = await apiFetch(`/api/batches/${id}`, { method: 'DELETE' });
-      return parseApiResponse(res, 'Gagal menghapus batch');
-    },
-    async getBatchTags(batchId: string, page = 1, limit = 96, search = '', status = 'all', project = 'all') {
-      const q = new URLSearchParams({
-        page: String(page),
-        limit: String(limit),
-        search,
-        status,
-        project
-      });
-      const res = await apiFetch(`/api/batches/${batchId}/tags?${q.toString()}`);
-      return parseApiResponse(res, 'Gagal memuat tags');
-    },
-    async getAllBatchTags(batchId: string) {
-      const res = await apiFetch(`/api/batches/${batchId}/all-tags`);
-      return parseApiResponse(res, 'Gagal memuat seluruh data tag batch');
-    },
-    async getBatchSummary(batchId: string) {
-      const res = await apiFetch(`/api/batches/${batchId}/summary`);
-      return parseApiResponse(res, 'Gagal memuat ringkasan batch');
-    },
-    async allocateTags(batchId: string, payload: any) {
-      const res = await apiFetch(`/api/batches/${batchId}/allocate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return parseApiResponse(res, 'Gagal mengalokasikan tag');
-    },
-    async deallocateProject(batchId: string, project: string) {
-      const res = await apiFetch(`/api/batches/${batchId}/deallocate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project }),
-      });
-      return parseApiResponse(res, 'Gagal membatalkan alokasi');
-    },
-    async deleteBatchTags(batchId: string, payload: { tagIds: string[]; reason?: string; allowAllocatedRelease?: boolean }) {
-      const res = await apiFetch(`/api/batches/${encodeURIComponent(batchId)}/tags/delete`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return parseApiResponse(res, 'Gagal menghapus PIN terpilih');
-    },
-    async deallocateBatchTags(batchId: string, payload: { tagIds: string[]; reason?: string }) {
-      const res = await apiFetch(`/api/batches/${encodeURIComponent(batchId)}/tags/deallocate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return parseApiResponse(res, 'Gagal melepas alokasi PIN terpilih');
-    },
-    async updateProject(batchId: string, payload: any) {
-      const res = await apiFetch(`/api/batches/${batchId}/projects`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return parseApiResponse(res, 'Gagal memperbarui data proyek');
-    },
-    async getProjectAttributes() {
-      const res = await apiFetch('/api/project-attributes');
-      return parseApiResponse(res, 'Gagal memuat daftar atribut proyek');
-    },
-    async updateProjectAttributes(payload: { materialSpecs?: string[]; warranties?: WarrantyAttributeOption[] }) {
-      const res = await apiFetch('/api/project-attributes', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return parseApiResponse(res, 'Gagal memperbarui daftar atribut proyek');
-    },
-    async getAuditLogs() {
-      const res = await apiFetch('/api/audit-logs');
-      return parseApiResponse(res, 'Gagal memuat audit log');
-    },
-    async createAuditLog(log: any) {
-      const dedupeKey = `${log?.batchId || ''}|${log?.reason || ''}|${JSON.stringify(log?.changes || [])}`;
-      const win = window as any;
-      if (!win.__sumasInFlightAuditLogs) {
-        win.__sumasInFlightAuditLogs = new Map<string, Promise<any>>();
-      }
-      const inFlightMap: Map<string, Promise<any>> = win.__sumasInFlightAuditLogs;
-      if (inFlightMap.has(dedupeKey)) {
-        return inFlightMap.get(dedupeKey);
-      }
-      const reqPromise = (async () => {
-        try {
-          const res = await apiFetch('/api/audit-logs', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(log),
-          });
-          return await parseApiResponse(res, 'Gagal menyimpan log');
-        } finally {
-          inFlightMap.delete(dedupeKey);
-        }
-      })();
-      inFlightMap.set(dedupeKey, reqPromise);
-      return reqPromise;
-    },
-    async getDashboardStats() {
-      const res = await apiFetch('/api/dashboard/stats');
-      return parseApiResponse(res, 'Gagal memuat stats');
-    },
-    async getBrands() {
-      const res = await apiFetch('/api/brands');
-      return parseApiResponse(res, 'Gagal memuat brands');
-    },
-    async createBrand(brand: any) {
-      const res = await apiFetch('/api/brands', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(brand),
-      });
-      return parseApiResponse(res, 'Gagal membuat brand');
-    },
-    async updateBrand(id: string, updates: any) {
-      const res = await apiFetch(`/api/brands/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updates),
-      });
-      return parseApiResponse(res, 'Gagal memperbarui brand');
-    },
-    async deleteBrand(id: string) {
-      const res = await apiFetch(`/api/brands/${id}`, { method: 'DELETE' });
-      return parseApiResponse(res, 'Gagal menghapus brand');
-    },
-    async getUsers() {
-      const res = await apiFetch('/api/users');
-      return parseApiResponse(res, 'Gagal memuat users');
-    },
-    async createUser(user: any) {
-      const res = await apiFetch('/api/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(user),
-      });
-      return parseApiResponse(res, 'Gagal membuat user');
-    },
-    async updateUser(id: string, updates: any) {
-      const res = await apiFetch(`/api/users/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updates),
-      });
-      return parseApiResponse(res, 'Gagal memperbarui user');
-    },
-    async deleteUser(id: string) {
-      const res = await apiFetch(`/api/users/${id}`, {
-        method: 'DELETE',
-      });
-      return parseApiResponse(res, 'Gagal menghapus user');
-    },
-    async checkUsername(username: string, excludeUserId?: string) {
-      const q = new URLSearchParams({ username });
-      if (excludeUserId) q.set('excludeUserId', excludeUserId);
-      const res = await apiFetch(`/api/auth/check-username?${q.toString()}`);
-      return parseApiResponse(res, 'Gagal memeriksa ketersediaan username');
-    },
-    async updateOwnProfile(payload: ProfileUpdatePayload) {
-      const res = await apiFetch('/api/auth/profile', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return parseApiResponse(res, 'Gagal memperbarui profil akun');
-    },
-    async getCategories() {
-      const res = await apiFetch('/api/categories');
-      return parseApiResponse(res, 'Gagal memuat categories');
-    },
-    async getProducts() {
-      const res = await apiFetch('/api/products');
-      return parseApiResponse(res, 'Gagal memuat products');
-    },
-    async createProduct(product: any) {
-      const res = await apiFetch('/api/products', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(product),
-      });
-      return parseApiResponse(res, 'Gagal membuat product');
-    },
-    async updateProduct(id: string, product: any) {
-      const res = await apiFetch(`/api/products/${encodeURIComponent(id)}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(product),
-      });
-      return parseApiResponse(res, 'Gagal memperbarui product');
-    },
-    async deleteProduct(id: string) {
-      const res = await apiFetch(`/api/products/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      return parseApiResponse(res, 'Gagal menghapus product');
-    },
-    async getNotifications(
-      userId?: string,
-      opts?: { category?: NotificationCategoryFilter; limit?: number; offset?: number }
-    ) {
-      const cacheUserId = userId || currentActorRef.current?.id || 'guest';
-      const category = opts?.category || 'all';
-      const limit = opts?.limit ?? 20;
-      const offset = opts?.offset ?? 0;
-      const cacheKey = `sumas_notifications_cache_${cacheUserId}_${category}`;
-      const params = new URLSearchParams({
-        category,
-        limit: String(limit),
-        offset: String(offset),
-      });
-      try {
-        const res = await apiFetch(`/api/notifications?${params.toString()}`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        if (offset === 0) {
-          try {
-            localStorage.setItem(cacheKey, JSON.stringify(data));
-          } catch (_) {}
-        }
-        return data;
-      } catch (err) {
-        console.warn('Gagal memuat notifikasi dari server, menggunakan cache lokal:', err);
-        if (offset === 0) {
-          try {
-            const cached = localStorage.getItem(cacheKey);
-            if (cached) return JSON.parse(cached);
-          } catch (_) {}
-        }
-        return {
-          unreadCount: 0,
-          pendingResetCount: 0,
-          importantCount: 0,
-          counts: { all: 0, important: 0, scan: 0, edit: 0, reset: 0 },
-          hasMore: false,
-          notifications: []
-        };
-      }
-    },
-    async markNotificationsRead(payload?: { id?: string; all?: boolean; ids?: string[] }) {
-      const res = await apiFetch('/api/notifications/mark-read', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload || { all: true }),
-      });
-      return parseApiResponse(res, 'Gagal menandai notifikasi');
-    },
-    async respondPasswordReset(id: string, action: 'approve' | 'reject', actionNote?: string) {
-      const res = await apiFetch(`/api/password-resets/${id}/respond`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, actionNote }),
-      });
-      return parseApiResponse(res, 'Gagal memproses permohonan reset sandi');
-    },
-    async getTagLayouts() {
-      const res = await apiFetch('/api/tag-layouts');
-      return parseApiResponse(res, 'Gagal memuat template layout tag');
-    },
-    async saveTagLayout(template: TagLayoutTemplate) {
-      const res = await apiFetch('/api/tag-layouts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ template }),
-      });
-      return parseApiResponse(res, 'Gagal menyimpan template layout tag');
-    },
-    async setActiveTagLayout(templateId: string) {
-      const res = await apiFetch('/api/tag-layouts/active', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ templateId }),
-      });
-      return parseApiResponse(res, 'Gagal mengatur template aktif');
-    },
-    async deleteTagLayout(id: string) {
-      const res = await apiFetch(`/api/tag-layouts/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-      });
-      return parseApiResponse(res, 'Gagal menghapus template layout tag');
-    },
-    async getTrashCount() {
-      const res = await apiFetch('/api/trash/count');
-      return parseApiResponse(res, 'Gagal memuat jumlah Tempat Sampah');
-    }
-  };
 
   const [trashCount, setTrashCount] = useState<number>(0);
   const [trashCache, setTrashCache] = useState<TrashCachePayload | null>(null);
@@ -1253,14 +371,14 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState<string>(() => new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
 
-  const [batches, setBatches] = useState<any[]>([]);
-  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [batches, setBatches] = useState<BatchRecord[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [brands, setBrands] = useState<BrandItem[]>([]);
   const [users, setUsers] = useState<UserItem[]>([]);
   const [products, setProducts] = useState<ProductItem[]>([]);
 
   // State master kategori produk dari database SQLite (untuk resolusi hirarki 3 layer)
-  const [categories, setCategories] = useState<{ id: string; name: string; level: number; parentId?: string | null; specSchema?: string | null }[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
 
   const [materialSpecOptions, setMaterialSpecOptions] = useState<string[]>([]);
   const [warrantyOptions, setWarrantyOptions] = useState<WarrantyAttributeOption[]>([]);
@@ -1688,33 +806,13 @@ export default function App() {
   });
 
   // State sinkronisasi metrik dasbor real-time
-  const [dashboardStats, setDashboardStats] = useState<{
-    totalBatches: number;
-    activeBatches: number;
-    suspendedBatches: number;
-    totalTags: number;
-    totalProducts: number;
-    totalBrands: number;
-    activeBrands: number;
-    totalScans: number;
-    todayScans: number;
-    distinctCities: number;
-    totalScanPoints: number;
-    validScans: number;
-  } | null>(null);
+  const [dashboardStats, setDashboardStats] = useState<DashboardStats | null>(null);
 
   // ==========================================
   // STATE KHUSUS AKTIVITAS SCAN & TELEMETRI
   // ==========================================
-  const [scanPoints, setScanPoints] = useState<any[]>([]);
-  const [scanStats, setScanStats] = useState<{
-    totalLocations: number;
-    totalScans: number;
-    todayScans: number;
-    valid: number;
-    repeated: number;
-    suspicious: number;
-  } | null>(null);
+  const [scanPoints, setScanPoints] = useState<ScanPoint[]>([]);
+  const [scanStats, setScanStats] = useState<ScanStats | null>(null);
   const [isScanLoading, setIsScanLoading] = useState(false);
   const [scanSearch, setScanSearch] = useState('');
   const [scanStatusFilter, setScanStatusFilter] = useState('all');
@@ -1722,10 +820,10 @@ export default function App() {
   const [scanSortBy, setScanSortBy] = useState('newest');
   const [scanPage, setScanPage] = useState(1);
   const [scanPerPage, setScanPerPage] = useState(10);
-  const [selectedScanDetail, setSelectedScanDetail] = useState<any | null>(null);
+  const [selectedScanDetail, setSelectedScanDetail] = useState<ScanPoint | null>(null);
   const [isScanDetailModalOpen, setIsScanDetailModalOpen] = useState(false);
 
-  const handleOpenScanDetail = (item: any) => {
+  const handleOpenScanDetail = (item: ScanPoint) => {
     setSelectedScanDetail(item);
     setIsScanDetailModalOpen(true);
   };
@@ -2225,8 +1323,8 @@ export default function App() {
   const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false); 
   const [isDownloadingLayout, setIsDownloadingLayout] = useState(false); 
   const [isDownloadingExcel, setIsDownloadingExcel] = useState(false); 
-  const [batchToDownload, setBatchToDownload] = useState<any>(null); 
-  const [batchToDelete, setBatchToDelete] = useState<any>(null); 
+  const [batchToDownload, setBatchToDownload] = useState<BatchRecord | null>(null); 
+  const [batchToDelete, setBatchToDelete] = useState<string | null>(null); 
   const [showLabelGuide, setShowLabelGuide] = useState(false);
   const [isTagStudioOpen, setIsTagStudioOpen] = useState(false);
   const [tagTemplates, setTagTemplates] = useState<TagLayoutTemplate[]>(() => loadSavedTagTemplates());
@@ -2371,7 +1469,7 @@ export default function App() {
       });
   };
   const [activeTab, setActiveTab] = useState('tags'); 
-  const [currentTags, setCurrentTags] = useState<any[]>([]); 
+  const [currentTags, setCurrentTags] = useState<BatchTagRecord[]>([]); 
   const [tagSearch, setTagSearch] = useState(''); 
   const [projectTabSearch, setProjectTabSearch] = useState('');
   const [historyTabSearch, setHistoryTabSearch] = useState('');
@@ -2382,10 +1480,10 @@ export default function App() {
   const [tagsAvailableCount, setTagsAvailableCount] = useState(0);
   const [tagsUsedCount, setTagsUsedCount] = useState(0);
   const [isTagsLoading, setIsTagsLoading] = useState(false);
-  const [batchProjectsList, setBatchProjectsList] = useState<any[]>([]);
+  const [batchProjectsList, setBatchProjectsList] = useState<BatchProjectSummary[]>([]);
   
-  const [activeBatch, setActiveBatch] = useState<any>(null);
-  const [hoveredTagInfo, setHoveredTagInfo] = useState<{ tag: any; rect: DOMRect } | null>(null);
+  const [activeBatch, setActiveBatch] = useState<BatchRecord | null>(null);
+  const [hoveredTagInfo, setHoveredTagInfo] = useState<{ tag: BatchTagRecord; rect: DOMRect } | null>(null);
   const [hoveredTagQrUrl, setHoveredTagQrUrl] = useState<string>('');
   const hoveredTagQrCacheRef = useRef<Map<string, string>>(new Map());
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
@@ -2432,7 +1530,7 @@ export default function App() {
 
   // Notifikasi Sistem & Aktivitas (Scan, Pengeditan User, Reset Password)
   const [isNotifOpen, setIsNotifOpen] = useState(false);
-  const [notifications, setNotifications] = useState<any[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadNotifCount, setUnreadNotifCount] = useState(0);
   const [pendingResetCount, setPendingResetCount] = useState(0);
   const [notifCounts, setNotifCounts] = useState<NotificationCounts>({
@@ -4532,17 +3630,18 @@ export default function App() {
         const isNamedProjectFilter = filter !== 'all' && filter !== 'available' && filter !== 'used';
         const filterProjectStillExists = !isNamedProjectFilter || nextProjects.some((p: any) => p.name === filter);
 
-        setTagsTotalCount(summaryRes.totalTags);
-        setTagsAvailableCount(summaryRes.availableCount);
-        setTagsUsedCount(summaryRes.usedCount);
+        setTagsTotalCount(summaryRes.totalTags ?? 0);
+        setTagsAvailableCount(summaryRes.availableCount ?? 0);
+        setTagsUsedCount(summaryRes.usedCount ?? 0);
         setBatchProjectsList(nextProjects);
-        if (summaryRes.batch) {
-          setActiveBatch((prev: any) =>
+        const summaryBatch = summaryRes.batch;
+        if (summaryBatch) {
+          setActiveBatch((prev) =>
             prev && prev.id === batchId
               ? {
                   ...prev,
-                  ...summaryRes.batch,
-                  qty: summaryRes.totalTags ?? summaryRes.batch.qty ?? prev.qty,
+                  ...summaryBatch,
+                  qty: summaryRes.totalTags ?? summaryBatch.qty ?? prev.qty,
                   actualTagCount: summaryRes.totalTags ?? prev.actualTagCount,
                   availableCount: summaryRes.availableCount ?? prev.availableCount,
                   usedCount: summaryRes.usedCount ?? prev.usedCount,
@@ -6919,539 +6018,6 @@ export default function App() {
   const activeDetails = getActiveMenuDetails();
   const ActiveIcon = activeDetails.icon;
 
-  const renderDashboardContent = () => {
-    const brandBatches = isSuperAdmin
-      ? batches
-      : batches.filter((b) => managedBrandNameSet.has((b.brand || '').trim().toLowerCase()));
-    const brandPoints = isSuperAdmin
-      ? scanPoints
-      : scanPoints.filter((p) => managedBrandNameSet.has((p.brand || '').trim().toLowerCase()));
-
-    const totalTagsCount = isSuperAdmin 
-      ? (dashboardStats?.totalTags ?? 0)
-      : brandBatches.reduce((acc, curr) => acc + (Number(curr.actualTagCount || curr.qty) || 0), 0);
-
-    const totalBatchesCount = isSuperAdmin 
-      ? (dashboardStats?.totalBatches ?? batches.length)
-      : brandBatches.length;
-
-    const totalScansCount = isSuperAdmin 
-      ? (dashboardStats?.totalScans ?? scanStats?.totalScans ?? 0)
-      : brandPoints.reduce((acc, curr) => acc + (Number(curr.totalScans) || 1), 0);
-
-    const todayScansCount = isSuperAdmin 
-      ? (dashboardStats?.todayScans ?? scanStats?.todayScans ?? 0)
-      : brandPoints.reduce((acc, curr) => acc + (Number(curr.todayScans) || 0), 0);
-
-    const distinctCitiesCount = isSuperAdmin 
-      ? (dashboardStats?.distinctCities ?? 0)
-      : new Set(brandPoints.map(p => p.city)).size;
-
-    const totalLocationsCount = isSuperAdmin 
-      ? (dashboardStats?.totalScanPoints ?? scanStats?.totalLocations ?? 0)
-      : brandPoints.length;
-
-    const validCount = isSuperAdmin 
-      ? (scanStats?.valid ?? dashboardStats?.validScans ?? 0)
-      : brandPoints.filter(p => p.status === 'valid').length;
-
-    const repeatedCount = isSuperAdmin 
-      ? (scanStats?.repeated ?? 0)
-      : brandPoints.filter(p => p.status === 'repeated').length;
-
-    const suspiciousCount = isSuperAdmin 
-      ? (scanStats?.suspicious ?? 0)
-      : brandPoints.filter(p => p.status === 'suspicious').length;
-
-    return (
-      <div 
-        className="flex-1 overflow-y-auto p-3.5 sm:p-5 md:p-6 lg:p-7 xl:p-8 pb-16 sm:pb-24 animate-in fade-in duration-300"
-        onScroll={() => { if(openDropdownId) setOpenDropdownId(null); }}
-      >
-        <div className="w-full max-w-[1720px] mx-auto space-y-5 sm:space-y-6 pb-8 sm:pb-12">
-
-          {/* 4 CARD RANGKUMAN DATA PENTING */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4 md:gap-5">
-            {/* Card 1: Total Tag QR */}
-            <div className="bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 shadow-xs transition-all hover:border-slate-300 dark:hover:border-zinc-700">
-              <div className="flex items-center justify-between mb-3">
-                <div className="w-10 h-10 rounded-xl bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center">
-                  <QrCode size={20} />
-                </div>
-                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#c28e62]/10 text-[#c28e62] border border-[#c28e62]/20">
-                  Tag Aktif
-                </span>
-              </div>
-              <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">Total Tag QR</p>
-              <h3 className="text-2xl sm:text-3xl font-bold font-mono text-slate-900 dark:text-zinc-100 tracking-tight mt-1">
-                {totalTagsCount.toLocaleString('id-ID')}
-              </h3>
-              <div className="mt-3 pt-3 border-t border-slate-100 dark:border-zinc-800/80 flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
-                <Layers size={13} className="text-[#c28e62]" />
-                <span className="font-semibold text-slate-700 dark:text-zinc-300">{totalBatchesCount}</span>
-                <span>Batch Produksi</span>
-              </div>
-            </div>
-
-            {/* Card 2: Total Pemindaian */}
-            <div className="bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 shadow-xs transition-all hover:border-slate-300 dark:hover:border-zinc-700">
-              <div className="flex items-center justify-between mb-3">
-                <div className="w-10 h-10 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center">
-                  <Scan size={20} />
-                </div>
-                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-200/60 dark:border-blue-900/40">
-                  Konsumen
-                </span>
-              </div>
-              <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">Total Pemindaian</p>
-              <h3 className="text-2xl sm:text-3xl font-bold font-mono text-slate-900 dark:text-zinc-100 tracking-tight mt-1">
-                {totalScansCount.toLocaleString('id-ID')}
-              </h3>
-              <div className="mt-3 pt-3 border-t border-slate-100 dark:border-zinc-800/80 flex items-center gap-1.5 text-xs">
-                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
-                  <TrendingUp size={13} />
-                  +{todayScansCount.toLocaleString('id-ID')}
-                </span>
-                <span className="text-slate-400 dark:text-zinc-500">pemindaian hari ini</span>
-              </div>
-            </div>
-
-            {/* Card 3: Sebaran Wilayah */}
-            <div className="bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 shadow-xs transition-all hover:border-slate-300 dark:hover:border-zinc-700">
-              <div className="flex items-center justify-between mb-3">
-                <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-                  <MapPin size={20} />
-                </div>
-                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 border border-indigo-200/60 dark:border-indigo-900/40">
-                  Nasional
-                </span>
-              </div>
-              <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">Sebaran Wilayah</p>
-              <h3 className="text-2xl sm:text-3xl font-bold font-mono text-slate-900 dark:text-zinc-100 tracking-tight mt-1">
-                {distinctCitiesCount} <span className="text-base sm:text-lg font-semibold text-slate-500 dark:text-zinc-400">Kota</span>
-              </h3>
-              <div className="mt-3 pt-3 border-t border-slate-100 dark:border-zinc-800/80 flex items-center gap-1.5 text-xs text-slate-500 dark:text-zinc-400">
-                <span className="font-semibold text-slate-700 dark:text-zinc-300">{totalLocationsCount}</span>
-                <span>titik lokasi pemantauan</span>
-              </div>
-            </div>
-
-            {/* Card 4: Status Keaslian Tag */}
-            <div className="bg-white dark:bg-zinc-900 border border-slate-200/90 dark:border-zinc-800 rounded-2xl p-4 sm:p-5 shadow-xs transition-all hover:border-slate-300 dark:hover:border-zinc-700">
-              <div className="flex items-center justify-between mb-3">
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-                  <ShieldCheck size={20} />
-                </div>
-                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-900/40">
-                  Otentikasi
-                </span>
-              </div>
-              <p className="text-xs font-medium text-slate-500 dark:text-zinc-400">Status Keaslian Tag</p>
-              <h3 className="text-2xl sm:text-3xl font-bold font-mono text-emerald-600 dark:text-emerald-400 tracking-tight mt-1">
-                {validCount} <span className="text-base sm:text-lg font-semibold text-slate-600 dark:text-zinc-300">Asli</span>
-              </h3>
-              <div className="mt-3 pt-3 border-t border-slate-100 dark:border-zinc-800/80 flex items-center gap-2 text-xs">
-                <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-medium">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-                  {repeatedCount} Waspada
-                </span>
-                <span className="text-slate-300 dark:text-zinc-700">•</span>
-                <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 font-medium">
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                  {suspiciousCount} Palsu
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* 1. CHART GARIS AKTIVITAS SCAN */}
-          <ScanActivityChart brandFilter={!isSuperAdmin && managedBrands.length === 1 ? managedBrands[0].name : undefined} />
-
-          {/* 2. MAPS DENGAN POIN-POIN LOKASI SCAN (LEAFLET + OPENSTREETMAP) */}
-          <ScanLocationMap points={brandPoints} />
-
-
-
-        </div>
-      </div>
-    );
-  };
-
-  // ==========================================
-  // RENDER HALAMAN BRAND (MASTER BRAND & OWNER CRUD)
-  // ==========================================
-  const renderBrandContent = () => {
-    return (
-      <div 
-        className="flex-1 overflow-y-auto p-3.5 sm:p-5 md:p-6 lg:p-7 xl:p-8 pb-16 sm:pb-24 animate-in fade-in duration-300"
-        onScroll={() => { 
-          if(openDropdownId) setOpenDropdownId(null); 
-          if(openBrandDropdownId) setOpenBrandDropdownId(null);
-        }}
-      >
-        <div className="w-full max-w-[1720px] mx-auto space-y-5 sm:space-y-6 pb-8 sm:pb-12">
-          {/* TOP STATUS BAR / HEADER BRAND (SIMPLE) */}
-          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700/80 rounded-2xl px-5 py-3.5 min-h-[62px] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center shrink-0">
-                <Building2 size={16} />
-              </div>
-              <h2 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
-                Katalog Brand &amp; Kepemilikan Tag
-              </h2>
-            </div>
-
-            {canManageBrands && (
-              <button
-                type="button"
-                onClick={handleOpenCreateBrand}
-                className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-              >
-                <span>Tambah Brand / Merk</span>
-              </button>
-            )}
-          </div>
-
-          {/* BRAND TABLE & CONTROLS (TERPADU DALAM SATU CARD SEPERTI TABEL SCAN) */}
-          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-2xl overflow-hidden shadow-xs">
-            {/* Filter & Pencarian Bar */}
-            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-zinc-800 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-              <div className="relative flex-1 min-w-0">
-                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
-                <input
-                  type="text"
-                  placeholder="Cari merk, pemilik, deskripsi, atau kategori..."
-                  value={brandSearch}
-                  onChange={(e) => {
-                    setBrandSearch(e.target.value);
-                    setBrandPage(1);
-                  }}
-                  className="w-full pl-9 pr-8 py-2 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full text-xs sm:text-sm text-slate-700 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:border-[#c28e62]"
-                />
-                {brandSearch && (
-                  <button
-                    onClick={() => {
-                      setBrandSearch('');
-                      setBrandPage(1);
-                    }}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 cursor-pointer"
-                  >
-                    <X size={14} />
-                  </button>
-                )}
-              </div>
-
-              {/* Controls Pengurutan & Filter Brand */}
-              <div className="flex flex-wrap items-center gap-2.5">
-                {/* Dropdown Sort By Brand (Tanpa Pencarian) */}
-                <div className="w-full sm:w-auto min-w-[150px] sm:min-w-[170px]">
-                  <CustomSelect
-                    value={brandSortBy}
-                    onChange={(val) => {
-                      setBrandSortBy(val);
-                      setBrandPage(1);
-                    }}
-                    placeholder="Urutkan Brand"
-                    searchable={false}
-                    buttonClassName="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 hover:border-[#c28e62] dark:hover:border-[#c28e62] rounded-full px-3.5 py-2 text-xs text-slate-700 dark:text-zinc-200 cursor-pointer flex justify-between items-center gap-2 transition-colors select-none"
-                    options={[
-                      { value: 'newest', label: 'Terbaru' },
-                      { value: 'oldest', label: 'Terlama' },
-                      { value: 'name-asc', label: 'Nama Brand (A - Z)' },
-                      { value: 'name-desc', label: 'Nama Brand (Z - A)' },
-                    ]}
-                  />
-                </div>
-
-                {/* Dropdown Custom Semua Status (Tanpa Pencarian) */}
-                <div className="w-full sm:w-auto min-w-[130px] sm:min-w-[150px]">
-                  <CustomSelect
-                    value={brandFilterStatus}
-                    onChange={(val) => {
-                      setBrandFilterStatus(val);
-                      setBrandPage(1);
-                    }}
-                    placeholder="Semua Status"
-                    searchable={false}
-                    buttonClassName="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 hover:border-[#c28e62] dark:hover:border-[#c28e62] rounded-full px-3.5 py-2 text-xs text-slate-700 dark:text-zinc-200 cursor-pointer flex justify-between items-center gap-2 transition-colors select-none"
-                    options={[
-                      { value: 'all', label: 'Semua Status' },
-                      { value: 'Aktif', label: 'Aktif' },
-                      { value: 'Nonaktif', label: 'Nonaktif' }
-                    ]}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Reset filter button if active (seperti di halaman tag qrcode) */}
-            {(brandSearch || brandFilterStatus !== 'all' || brandSortBy !== 'newest') && (
-              <div className="px-5 py-2.5 bg-slate-50/60 dark:bg-zinc-800/40 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between text-xs">
-                <span className="text-slate-500 dark:text-zinc-400">
-                  Menampilkan hasil filter: <strong className="text-slate-800 dark:text-zinc-200">{filteredBrands.length}</strong> brand
-                  {brandSearch && <span> untuk kata kunci "{brandSearch}"</span>}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBrandSearch('');
-                    setBrandFilterStatus('all');
-                    setBrandSortBy('newest');
-                    setBrandPage(1);
-                  }}
-                  className="text-xs text-[#c28e62] hover:underline font-semibold cursor-pointer"
-                >
-                  Reset Filter
-                </button>
-              </div>
-            )}
-
-            {/* BRAND TABLE DISPLAY */}
-            <div className="overflow-x-auto scrollbar-thin">
-                <table className="w-full text-left text-xs sm:text-sm whitespace-nowrap min-w-[780px]">
-                <thead className="bg-slate-50 dark:bg-zinc-800 border-b border-slate-200 dark:border-zinc-700 font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider text-[11px] select-none">
-                  <tr>
-                    <th className="px-5 py-3.5">Brand / Merk</th>
-                    <th className="px-5 py-3.5">Akun Pengguna</th>
-                    <th className="px-5 py-3.5">SKU Produk</th>
-                    <th className="px-5 py-3.5">Jenis Bisnis</th>
-                    <th className="px-5 py-3.5">Status</th>
-                    <th className="px-5 py-3.5 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800 text-slate-700 dark:text-zinc-300">
-                  {currentBrands.map((brand) => (
-                      <tr 
-                        key={brand.id} 
-                        style={{ contentVisibility: 'auto', containIntrinsicSize: '0 56px' }}
-                        className="group/brand hover:bg-slate-50/80 dark:hover:bg-zinc-800/60 transition-colors"
-                      >
-                      {/* KOLOM 1: LOGO & NAMA BRAND */}
-                      <td className="px-5 py-3.5">
-                        <div className="flex items-center gap-3">
-                          {brand.logo ? (
-                            <img 
-                              src={brand.name.toLowerCase() === 'sumas' && (!brand.logo || brand.logo.includes('541888946425') || brand.logo.includes('logo_vertikal')) ? '/assets/brand/logo_horizontal.svg' : brand.logo} 
-                              alt={brand.name} 
-                              onError={(e) => {
-                                const el = e.currentTarget;
-                                el.onerror = null;
-                                el.src = getBrandInitialsLogo(brand.name, brand.id || brand.name);
-                              }}
-                              className="w-10 h-10 rounded-xl object-contain p-0.5 bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 flex-shrink-0 group-hover:border-[#c28e62] transition-colors" 
-                            />
-                          ) : (
-                            <div
-                              className="w-10 h-10 rounded-xl text-white flex items-center justify-center font-bold text-sm flex-shrink-0"
-                              style={{ backgroundColor: getAvatarColorCss(brand.id || brand.name) }}
-                            >
-                              {getInitials(brand.name, 'B')}
-                            </div>
-                          )}
-                          <div className="flex flex-col items-start min-w-0">
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleOpenDetailBrand(brand);
-                                }}
-                                className="font-bold text-slate-800 dark:text-zinc-100 text-sm hover:text-[#c28e62] hover:underline transition-colors text-left cursor-pointer truncate"
-                              >
-                                {brand.name}
-                              </button>
-                              <NewBadge date={brand.createdAt} id={brand.id} />
-                            </div>
-                            <span className="text-[11px] text-slate-400 dark:text-zinc-500 mt-0.5 truncate">
-                              ID: {brand.id}
-                            </span>
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* KOLOM 2: AKUN PENGGUNA TERHUBUNG */}
-                      <td className="px-5 py-3.5">
-                        {(() => {
-                          const hasOwner = Boolean(brand.ownerId && brand.ownerName !== 'Belum Ditentukan');
-                          const linkedUser = hasOwner ? users.find(u => u.id === brand.ownerId) : null;
-                          const ownerDisplayName = linkedUser ? linkedUser.name : brand.ownerName;
-                          const ownerDisplayRole = linkedUser ? linkedUser.role : (brand.ownerRole || 'Brand Owner');
-                          const ownerAvatar = linkedUser?.avatar;
-
-                          if (!hasOwner) {
-                            return (
-                              <span className="text-xs text-slate-400 dark:text-zinc-500">
-                                Belum ditautkan
-                              </span>
-                            );
-                          }
-
-                          return (
-                            <div className="flex items-center gap-2.5">
-                              {ownerAvatar ? (
-                                <img 
-                                  src={ownerAvatar} 
-                                  alt={ownerDisplayName} 
-                                  onError={(e) => {
-                                    const el = e.currentTarget;
-                                    el.onerror = null;
-                                    el.src = getInitialsAvatar(ownerDisplayName, linkedUser?.id || linkedUser?.email || ownerDisplayName);
-                                  }}
-                                  className="w-8 h-8 rounded-full object-cover border border-slate-200 dark:border-zinc-700 flex-shrink-0" 
-                                />
-                              ) : (
-                                <div
-                                  className="w-8 h-8 rounded-full text-white flex items-center justify-center font-bold text-xs flex-shrink-0"
-                                  style={{ backgroundColor: getAvatarColorCss(linkedUser?.id || linkedUser?.email || ownerDisplayName) }}
-                                >
-                                  {getInitials(ownerDisplayName)}
-                                </div>
-                              )}
-                              <div>
-                                {linkedUser && canManageUsers ? (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleOpenDetailUser(linkedUser);
-                                    }}
-                                    className="font-semibold text-slate-800 dark:text-zinc-200 text-xs hover:text-[#c28e62] hover:underline cursor-pointer text-left block"
-                                  >
-                                    {ownerDisplayName}
-                                  </button>
-                                ) : (
-                                  <div className="font-semibold text-slate-800 dark:text-zinc-200 text-xs">
-                                    {ownerDisplayName}
-                                  </div>
-                                )}
-                                <div className="text-[11px] text-slate-400 dark:text-zinc-500">
-                                  {ownerDisplayRole}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })()}
-                      </td>
-
-                      {/* KOLOM 3: SKU PRODUK (JUMLAH PRODUK TERDAFTAR OLEH BRAND) */}
-                      <td className="px-5 py-3.5">
-                        {(() => {
-                          const productList = getBrandProductList(brand.name);
-                          return (
-                            <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-zinc-100 text-xs sm:text-sm">
-                              <Box size={14} className="text-[#c28e62]" />
-                              <span>{productList.length} <span className="font-normal text-slate-400 dark:text-zinc-500 text-xs">SKU Terdaftar</span></span>
-                            </div>
-                          );
-                        })()}
-                      </td>
-
-                      {/* KOLOM 4: JENIS BISNIS (B2B / RETAIL) */}
-                      <td className="px-5 py-3.5 whitespace-nowrap">
-                        <BusinessTypeBadge type={brand.businessType} brandName={brand.name} size="sm" />
-                      </td>
-
-                      {/* KOLOM 5: STATUS OPERASIONAL (KONSISTEN: AKTIF / NONAKTIF) */}
-                      <td className="px-5 py-3.5" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          disabled={!canManageBrands}
-                          onClick={() => { if (canManageBrands) handleToggleBrandStatus(brand); }}
-                          data-tooltip={canManageBrands ? (brand.status === 'Nonaktif' ? 'Klik untuk Aktifkan Brand' : 'Klik untuk Nonaktifkan Brand') : 'Akses Baca Saja'}
-                          data-tooltip-pos="top"
-                          className={`relative inline-flex items-center select-none transition-transform ${canManageBrands ? 'cursor-pointer hover:scale-105 active:scale-95' : 'cursor-default'}`}
-                        >
-                          {brand.status === 'Nonaktif' ? (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60 hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-colors">
-                              <Ban size={13} className="text-rose-600 dark:text-rose-400" />
-                              <span>Nonaktif</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-colors">
-                              <CheckCircle2 size={13} className="text-emerald-600 dark:text-emerald-400" />
-                              <span>Aktif</span>
-                            </span>
-                          )}
-                        </button>
-                      </td>
-
-                      {/* KOLOM 6: AKSI (BUTTON 3-DOTS PERSIS SEPERTI DI HALAMAN TAG/QRCODE) */}
-                      <td className="px-5 py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
-                        <div className={`relative inline-block transition-opacity duration-150 ${
-                          openBrandDropdownId === brand.id 
-                            ? 'opacity-100 pointer-events-auto' 
-                            : 'opacity-100 pointer-events-auto lg:opacity-0 lg:pointer-events-none lg:group-hover/brand:opacity-100 lg:group-hover/brand:pointer-events-auto lg:focus-within:opacity-100 lg:focus-within:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto'
-                        }`}>
-                          <button 
-                            type="button"
-                            data-dropdown-trigger="true"
-                            aria-label="Opsi Brand"
-                            onMouseEnter={(e) => openBrandDropdownMenu(e.currentTarget, brand.id, true)}
-                            onMouseLeave={() => scheduleCloseActionDropdowns()}
-                            onClick={(e) => toggleBrandDropdownMenu(e, brand.id)}
-                            className={`p-2 rounded-full transition-colors relative z-20 cursor-pointer ${
-                              openBrandDropdownId === brand.id 
-                                ? 'bg-slate-200 dark:bg-zinc-700 text-slate-800 dark:text-zinc-100' 
-                                : 'text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800'
-                            }`}
-                          >
-                            <MoreVertical size={16} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                    ))}
-
-                    {currentBrands.length === 0 && (() => {
-                      const isBrandFiltered = Boolean(brandSearch || brandFilterStatus !== 'all' || brandSortBy !== 'newest');
-                      return (
-                        <TableEmptyRow
-                          colSpan={6}
-                          icon={<Building2 size={22} className="stroke-[1.8]" />}
-                          isFiltered={isBrandFiltered}
-                          title={isBrandFiltered ? 'Tidak Ada Brand yang Cocok' : 'Belum Ada Brand Terdaftar'}
-                          description={
-                            isBrandFiltered
-                              ? 'Tidak ditemukan brand dengan filter atau kata kunci saat ini. Ubah pencarian atau reset filter.'
-                              : 'Tambahkan brand pertama beserta logo dan akun pengelola untuk mulai menerbitkan SKU dan batch tag.'
-                          }
-                          onResetFilter={() => {
-                            setBrandSearch('');
-                            setBrandFilterStatus('all');
-                            setBrandSortBy('newest');
-                            setBrandPage(1);
-                          }}
-                          actionLabel={canManageBrands ? 'Tambah Brand Baru' : undefined}
-                          onAction={canManageBrands ? handleOpenCreateBrand : undefined}
-                          hint={!isBrandFiltered && !canManageBrands ? 'Hubungi Super Admin untuk mendaftarkan brand baru.' : undefined}
-                        />
-                      );
-                    })()}
-                </tbody>
-              </table>
-            </div>
-
-            {/* HIGH-PERFORMANCE PAGINATION CONTROLS */}
-            {filteredBrands.length > 0 && (
-              <TablePagination
-                currentPage={brandPage}
-                totalPages={totalBrandPages}
-                totalItems={filteredBrands.length}
-                itemsPerPage={brandPerPage}
-                onPageChange={setBrandPage}
-                onItemsPerPageChange={(val) => {
-                  setBrandPerPage(val);
-                  setBrandPage(1);
-                }}
-                itemName="brand"
-              />
-            )}
-          </div>
-        </div>
-      </div>
-  );
-};
-
   // ==========================================
   // RENDER HALAMAN USERS (USERS & ROLES CRUD)
   // ==========================================
@@ -7944,999 +6510,6 @@ export default function App() {
       </div>
   );
 };
-
-  // ==========================================
-  // RENDER HALAMAN SKU PRODUK (KATALOG MASTER)
-  // ==========================================
-  const renderSkuContent = () => {
-    if (skuSubView === 'create' || skuSubView === 'edit') {
-      return (
-        <CreateSkuPage
-          mode={skuSubView}
-          initialData={skuSubView === 'edit' ? skuToEdit : null}
-          brands={canViewAllBrands ? brands : managedBrands}
-          categories={categories}
-          existingProducts={products}
-          onBack={() => {
-            requestLeaveSkuPage(() => {
-              setIsSkuFormDirty(false);
-              setSkuSubView('list');
-              setSkuToEdit(null);
-            });
-          }}
-          onSave={skuSubView === 'edit' ? handleUpdateSkuFromPage : handleSaveNewSkuFromPage}
-          onAlert={triggerAlert}
-          onDirtyChange={setIsSkuFormDirty}
-          onCategoriesUpdated={setCategories}
-        />
-      );
-    }
-
-    const isFilterActive = skuSearch || skuFilterBrand !== 'all' || skuSortBy !== 'newest';
-
-    const scopedBrandList = canViewAllBrands ? brands : managedBrands;
-    const brandFilterOptions = [
-      { value: 'all', label: canViewAllBrands ? 'Semua Brand' : `Semua Brand (${scopedBrandList.length})` },
-      ...scopedBrandList.map(b => ({ value: b.id, label: b.name }))
-    ];
-
-    const sortOptions = [
-      { value: 'newest', label: 'Terbaru' },
-      { value: 'oldest', label: 'Terlama' },
-      { value: 'name-asc', label: 'Nama SKU (A - Z)' },
-      { value: 'name-desc', label: 'Nama SKU (Z - A)' },
-      { value: 'brand-asc', label: 'Nama Brand (A - Z)' }
-    ];
-
-    const connectedBrandsCount = new Set(products.map(p => p.brandName)).size;
-    const totalBatchesCount = batches.length;
-    const totalPhysicalTagsCount = batches.reduce((acc, b) => acc + (Number(b.qty) || 0), 0);
-
-    return (
-      <div 
-        className="flex-1 overflow-y-auto p-3.5 sm:p-5 md:p-6 lg:p-7 xl:p-8 pb-16 sm:pb-24 animate-in fade-in duration-300"
-        onScroll={() => { 
-          if (openDropdownId) setOpenDropdownId(null); 
-          if (openBrandDropdownId) setOpenBrandDropdownId(null);
-          if (openUserDropdownId) setOpenUserDropdownId(null);
-          if (openSkuDropdownId) setOpenSkuDropdownId(null);
-        }}
-      >
-        <div className="w-full max-w-[1720px] mx-auto space-y-5 sm:space-y-6 pb-8 sm:pb-12">
-          {/* TOP STATUS BAR / HEADER SKU */}
-          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700/80 rounded-2xl px-5 py-3.5 min-h-[62px] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center shrink-0">
-                <Box size={16} />
-              </div>
-              <h2 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
-                Master Katalog SKU Produk
-              </h2>
-            </div>
-
-            {canManageSku && (
-              <button
-                type="button"
-                onClick={handleOpenCreateSku}
-                className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-              >
-                <span>Tambah SKU Produk</span>
-              </button>
-            )}
-          </div>
-
-          {/* SKU TABLE & CONTROLS (TERPADU DALAM SATU CARD SEPERTI TABEL SCAN) */}
-          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-2xl overflow-hidden shadow-xs">
-            {/* Filter & Pencarian Bar */}
-            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-zinc-800 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-              <div className="relative flex-1 min-w-0">
-                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
-                <input
-                  type="text"
-                  placeholder="Cari SKU, brand, kategori, atau deskripsi..."
-                  value={skuSearch}
-                  onChange={(e) => {
-                    setSkuSearch(e.target.value);
-                    setSkuPage(1);
-                  }}
-                  className="w-full pl-9 pr-8 py-2 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full text-xs sm:text-sm text-slate-700 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:border-[#c28e62]"
-                />
-                {skuSearch && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSkuSearch('');
-                      setSkuPage(1);
-                    }}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 cursor-pointer"
-                  >
-                    <X size={14} />
-                  </button>
-                )}
-              </div>
-
-              {/* Controls Pengurutan & Filter Brand */}
-              <div className="flex flex-wrap items-center gap-2.5">
-                {/* Filter Brand */}
-                <div className="w-full sm:w-auto min-w-[140px] sm:min-w-[160px]">
-                  <CustomSelect
-                    value={skuFilterBrand}
-                    onChange={(val) => {
-                      setSkuFilterBrand(val);
-                      setSkuPage(1);
-                    }}
-                    placeholder="Semua Brand"
-                    searchable={false}
-                    buttonClassName="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 hover:border-[#c28e62] dark:hover:border-[#c28e62] rounded-full px-3.5 py-2 text-xs text-slate-700 dark:text-zinc-200 cursor-pointer flex justify-between items-center gap-2 transition-colors select-none"
-                    options={brandFilterOptions}
-                  />
-                </div>
-
-                {/* Urutkan SKU */}
-                <div className="w-full sm:w-auto min-w-[140px] sm:min-w-[160px]">
-                  <CustomSelect
-                    value={skuSortBy}
-                    onChange={(val) => {
-                      setSkuSortBy(val);
-                      setSkuPage(1);
-                    }}
-                    placeholder="Urutkan SKU"
-                    searchable={false}
-                    buttonClassName="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 hover:border-[#c28e62] dark:hover:border-[#c28e62] rounded-full px-3.5 py-2 text-xs text-slate-700 dark:text-zinc-200 cursor-pointer flex justify-between items-center gap-2 transition-colors select-none"
-                    options={sortOptions}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Reset Filter Button */}
-            {isFilterActive && (
-              <div className="px-5 py-2.5 bg-slate-50/60 dark:bg-zinc-800/40 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between text-xs">
-                <span className="text-slate-500 dark:text-zinc-400">
-                  Menampilkan hasil filter: <strong className="text-slate-800 dark:text-zinc-200">{filteredProducts.length}</strong> produk
-                  {skuSearch && <span> untuk kata kunci "{skuSearch}"</span>}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSkuSearch('');
-                    setSkuFilterBrand('all');
-                    setSkuSortBy('newest');
-                    setSkuPage(1);
-                  }}
-                  className="text-xs text-[#c28e62] hover:underline font-semibold cursor-pointer"
-                >
-                  Reset Filter
-                </button>
-              </div>
-            )}
-
-            {/* SKU TABLE DISPLAY (RINGKAS, DATA PENTING DI DEPAN, CLEAN) */}
-            <div className="overflow-x-auto scrollbar-thin">
-                <table className="w-full text-left text-xs sm:text-sm min-w-[760px]">
-                  <thead className="bg-slate-50 dark:bg-zinc-800 border-b border-slate-200 dark:border-zinc-700 font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider text-[11px] select-none">
-                    <tr>
-                      <th className="px-5 py-3.5 whitespace-nowrap">SKU &amp; Nama Produk</th>
-                      <th className="px-5 py-3.5 whitespace-nowrap">Brand / Merk</th>
-                      <th className="px-5 py-3.5 min-w-[220px] max-w-[340px]">Kategori</th>
-                      <th className="px-5 py-3.5 whitespace-nowrap">Batch &amp; Tag Fisik</th>
-                      <th className="px-4 py-3.5 text-right whitespace-nowrap">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-zinc-800 text-slate-700 dark:text-zinc-300">
-                    {currentProducts.map((prod) => {
-                      const linkedBatches = getSkuBatches(prod.sku, prod.brandName);
-                      const totalTags = linkedBatches.reduce((acc, b) => acc + (Number(b.qty) || 0), 0);
-
-                      return (
-                        <tr 
-                          key={prod.id}
-                          className="hover:bg-slate-50/80 dark:hover:bg-zinc-800/40 transition-colors group/sku"
-                        >
-                          {/* KOLOM 1: SKU & NAMA PRODUK (DILENGKAPI FOTO 1:1 DI SAMPING KIRI NAMA PRODUK) */}
-                          <td className="px-5 py-3.5 whitespace-normal">
-                            <div 
-                              onClick={() => handleOpenDetailSku(prod)}
-                              className="min-w-0 flex items-center gap-3 cursor-pointer group/sku-name text-left"
-                            >
-                              {/* FOTO 1:1 PRODUK */}
-                              <div className="w-10 h-10 rounded-xl overflow-hidden aspect-square shrink-0 bg-slate-100 dark:bg-zinc-800 border border-slate-200/80 dark:border-zinc-700/80 flex items-center justify-center group-hover/sku-name:border-[#c28e62]/50 transition-colors shadow-2xs">
-                                {prod.image ? (
-                                  <img 
-                                    src={prod.image} 
-                                    alt={prod.sku} 
-                                    className="w-full h-full object-cover" 
-                                  />
-                                ) : (
-                                  <Box size={18} className="text-slate-400 dark:text-zinc-500" />
-                                )}
-                              </div>
-
-                              <div className="min-w-0 max-w-[260px] sm:max-w-[340px]">
-                                <div className="flex items-start gap-2">
-                                  <span 
-                                    className="font-bold text-slate-800 dark:text-zinc-100 text-xs sm:text-sm group-hover/sku-name:text-[#c28e62] group-hover/sku-name:underline underline-offset-2 transition-colors line-clamp-2 leading-snug break-words whitespace-normal"
-                                    title={prod.sku}
-                                  >
-                                    {prod.sku}
-                                  </span>
-                                  {isRecentlyCreated(prod.createdAt, prod.id, 5) && (
-                                    <span className="shrink-0 mt-0.5">
-                                      <NewBadge date={prod.createdAt} id={prod.id} />
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-[11px] sm:text-xs font-mono font-medium text-slate-500 dark:text-zinc-400 mt-1 tracking-tight group-hover/sku-name:text-slate-700 dark:group-hover/sku-name:text-zinc-300 truncate">
-                                  {prod.skuCode || `SKU-${prod.id.toUpperCase()}`}
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-
-                          {/* KOLOM 2: BRAND / MERK */}
-                          <td className="px-5 py-3.5 whitespace-nowrap">
-                            <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700">
-                              <span>{prod.brandName}</span>
-                            </span>
-                          </td>
-
-                          {/* KOLOM 3: KATEGORI (MENGAKOMODASI TEKS PANJANG & HIRARKI 3 LAYER) */}
-                          <td className="px-5 py-3.5 min-w-[220px] max-w-[340px]">
-                            {(() => {
-                              const rawCat = prod.category || 'Umum';
-                              const hierarchy = resolveCategoryHierarchy(rawCat, categories);
-
-                              if (hierarchy && hierarchy.length >= 2) {
-                                const topLevels = hierarchy.slice(0, hierarchy.length - 1);
-                                const leafLevel = hierarchy[hierarchy.length - 1];
-
-                                return (
-                                  <div className="flex flex-col gap-0.5 whitespace-normal break-words">
-                                    <div className="flex items-center gap-1 text-[10px] sm:text-[11px] text-slate-400 dark:text-zinc-500 font-medium flex-wrap leading-tight">
-                                      {topLevels.map((lvl, idx) => (
-                                        <React.Fragment key={idx}>
-                                          {idx > 0 && <ChevronRight size={10} className="shrink-0 text-slate-300 dark:text-zinc-600" />}
-                                          <span>{lvl}</span>
-                                        </React.Fragment>
-                                      ))}
-                                    </div>
-                                    <span className="font-semibold text-slate-800 dark:text-zinc-200 text-xs sm:text-sm leading-snug">
-                                      {leafLevel}
-                                    </span>
-                                  </div>
-                                );
-                              }
-
-                              return (
-                                <span className="text-slate-700 dark:text-zinc-300 text-xs sm:text-sm font-medium whitespace-normal break-words leading-snug block">
-                                  {rawCat}
-                                </span>
-                              );
-                            })()}
-                          </td>
-
-                          {/* KOLOM 4: BATCH DAN TAG (1 KOLOM 2 BARIS DENGAN ICON QRCODE SEPERTI DI MENU TAG) */}
-                          <td className="px-5 py-3.5 whitespace-nowrap">
-                            <div className="flex items-center gap-2.5">
-                              <div className="w-7 h-7 rounded-lg bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center shrink-0">
-                                <QrCode size={15} />
-                              </div>
-                              <div className="flex flex-col">
-                                <span className="font-semibold text-slate-800 dark:text-zinc-100 text-xs sm:text-sm">
-                                  {linkedBatches.length} <span className="font-normal text-slate-500 dark:text-zinc-400 text-xs">Batch</span>
-                                </span>
-                                <span className="text-slate-500 dark:text-zinc-400 font-mono text-[11px] sm:text-xs mt-0.5">
-                                  {totalTags.toLocaleString('id-ID')} <span className="font-sans">Tag Fisik</span>
-                                </span>
-                              </div>
-                            </div>
-                          </td>
-
-                          {/* KOLOM 5: AKSI */}
-                          <td className="px-4 py-3.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                            <div className={`relative inline-block transition-opacity duration-150 ${
-                              openSkuDropdownId === prod.id 
-                                ? 'opacity-100 pointer-events-auto' 
-                                : 'opacity-100 pointer-events-auto lg:opacity-0 lg:pointer-events-none lg:group-hover/sku:opacity-100 lg:group-hover/sku:pointer-events-auto lg:focus-within:opacity-100 lg:focus-within:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto'
-                            }`}>
-                              <button 
-                                type="button"
-                                data-dropdown-trigger="true"
-                                aria-label="Opsi SKU"
-                                onMouseEnter={(e) => openSkuDropdownMenu(e.currentTarget, prod.id, true)}
-                                onMouseLeave={() => scheduleCloseActionDropdowns()}
-                                onClick={(e) => toggleSkuDropdownMenu(e, prod.id)}
-                                className={`p-1.5 rounded-full transition-colors relative z-20 cursor-pointer ${
-                                  openSkuDropdownId === prod.id 
-                                    ? 'bg-slate-200 dark:bg-zinc-700 text-slate-800 dark:text-zinc-100' 
-                                    : 'text-slate-400 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800'
-                                }`}
-                              >
-                                <MoreVertical size={16} />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-
-                    {currentProducts.length === 0 && (
-                      <TableEmptyRow
-                        colSpan={5}
-                        icon={<Box size={22} className="stroke-[1.8]" />}
-                        isFiltered={Boolean(isFilterActive)}
-                        title={isFilterActive ? 'Tidak Ada SKU yang Cocok' : 'Belum Ada SKU Terdaftar'}
-                        description={
-                          isFilterActive
-                            ? 'Tidak ditemukan SKU produk dengan kriteria pencarian atau filter saat ini. Ubah pencarian atau reset filter.'
-                            : 'Daftarkan kode SKU produk pertama ke katalog master untuk memulai registrasi batch dan penerbitan tag fisik.'
-                        }
-                        onResetFilter={() => {
-                          setSkuSearch('');
-                          setSkuFilterBrand('all');
-                          setSkuSortBy('newest');
-                          setSkuPage(1);
-                        }}
-                        actionLabel={canManageSku ? 'Tambah SKU Produk' : undefined}
-                        onAction={canManageSku ? handleOpenCreateSku : undefined}
-                        hint={!isFilterActive && !canManageSku ? 'Peran Anda tidak memiliki izin mendaftarkan SKU baru.' : undefined}
-                      />
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* PAGINATION CONTROLS */}
-              {filteredProducts.length > 0 && (
-                <TablePagination
-                  currentPage={skuPage}
-                  totalPages={totalSkuPages}
-                  totalItems={filteredProducts.length}
-                  itemsPerPage={skuPerPage}
-                  onPageChange={setSkuPage}
-                  onItemsPerPageChange={(items) => {
-                    setSkuPerPage(items);
-                    setSkuPage(1);
-                  }}
-                  itemName="SKU Produk"
-                />
-              )}
-            </div>
-        </div>
-      </div>
-    );
-  };
-
-  // ==========================================
-  // RENDER HALAMAN AKTIVITAS SCAN (TELEMETRI & AUDIT)
-  // ==========================================
-  const renderScanContent = () => {
-    // Dropdown opsi Brand dari scanPoints & master brands (mendukung multi-brand untuk Admin Brand)
-    const scanBrandOptions = isSuperAdmin
-      ? [
-          { value: 'all', label: 'Semua Brand' },
-          ...Array.from(
-            new Set([
-              ...scanPoints.map((p) => p.brand).filter(Boolean),
-              ...brands.map((b) => b.name).filter(Boolean),
-            ])
-          )
-            .sort()
-            .map((b) => ({ value: b, label: b })),
-        ]
-      : managedBrands.length <= 1
-        ? managedBrands.map((b) => ({ value: b.name, label: b.name }))
-        : [
-            { value: 'all', label: `Semua Brand (${managedBrands.length})` },
-            ...managedBrands
-              .map((b) => b.name)
-              .sort()
-              .map((name) => ({ value: name, label: name })),
-          ];
-
-    // Filter dan sort log scan telemetri
-    const q = scanSearch.trim().toLowerCase();
-    const sourcePoints = isSuperAdmin
-      ? scanPoints
-      : scanPoints.filter((p) => managedBrandNameSet.has((p.brand || '').trim().toLowerCase()));
-    const filteredPoints = sourcePoints.filter((item) => {
-      if (!isSuperAdmin && !managedBrandNameSet.has((item.brand || '').trim().toLowerCase())) {
-        return false;
-      }
-      if (scanStatusFilter !== 'all' && item.status !== scanStatusFilter) return false;
-      if (scanBrandFilter !== 'all' && item.brand?.toLowerCase() !== scanBrandFilter.toLowerCase()) return false;
-      if (q) {
-        const matchCity = item.city?.toLowerCase().includes(q);
-        const matchProv = item.province?.toLowerCase().includes(q);
-        const matchVenue = item.venue?.toLowerCase().includes(q);
-        const matchBrand = item.brand?.toLowerCase().includes(q);
-        const matchProduct = item.productType?.toLowerCase().includes(q);
-        const matchBatch = item.batchId?.toLowerCase().includes(q);
-        const matchTag = item.latestTagId?.toLowerCase().includes(q);
-        const matchPin = item.pin?.toLowerCase().includes(q);
-        const matchDevice = item.deviceInfo?.toLowerCase().includes(q);
-        const matchAnomaly = item.anomalyReason?.toLowerCase().includes(q);
-        if (!matchCity && !matchProv && !matchVenue && !matchBrand && !matchProduct && !matchBatch && !matchTag && !matchPin && !matchDevice && !matchAnomaly) {
-          return false;
-        }
-      }
-      return true;
-    });
-
-    // Helper parsing timestamp absolut (ISO-8601 maupun format Indonesia "29 Nov 2026, 10.00 WIB")
-    const parseIndonesianDateTimeMs = (raw?: string | null): number | null => {
-      if (!raw) return null;
-      const s = String(raw).trim();
-      if (!s) return null;
-
-      if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
-        const parsed = Date.parse(s);
-        return Number.isFinite(parsed) ? parsed : null;
-      }
-
-      const monthMap: Record<string, string> = {
-        jan: '01', januari: '01',
-        feb: '02', februari: '02',
-        mar: '03', maret: '03',
-        apr: '04', april: '04',
-        mei: '05', may: '05',
-        jun: '06', juni: '06',
-        jul: '07', juli: '07',
-        agt: '08', aug: '08', agustus: '08',
-        sep: '09', sept: '09', september: '09',
-        okt: '10', oct: '10', oktober: '10',
-        nov: '11', november: '11',
-        des: '12', dec: '12', desember: '12',
-      };
-
-      const m = s.match(/(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})(?:[\s,]+(\d{1,2})[.:](\d{2})(?:[.:](\d{2}))?)?(?:\s*(WIB|WITA|WIT))?/i);
-      if (m) {
-        const day = m[1].padStart(2, '0');
-        const mon = monthMap[m[2].toLowerCase()];
-        const year = m[3];
-        if (mon) {
-          const hh = (m[4] || '00').padStart(2, '0');
-          const mm = (m[5] || '00').padStart(2, '0');
-          const ss = (m[6] || '00').padStart(2, '0');
-          const tz = (m[7] || 'WIB').toUpperCase();
-          const offset = tz === 'WIT' ? '+09:00' : tz === 'WITA' ? '+08:00' : '+07:00';
-          const parsed = Date.parse(`${year}-${mon}-${day}T${hh}:${mm}:${ss}${offset}`);
-          if (Number.isFinite(parsed)) return parsed;
-        }
-      }
-
-      return null;
-    };
-
-    const isRelativeTimeLabel = (raw: string): boolean => {
-      const s = raw.trim().toLowerCase();
-      return (
-        s.includes('baru saja') ||
-        s.includes('just now') ||
-        /\d+\s*(?:detik|dtk|menit|mnt|m|jam|j|hari|d)\s*(?:yang\s*)?lalu/.test(s)
-      );
-    };
-
-    // Helper cerdas parsing waktu pemindaian terbaru (prioritaskan scanHistory ISO & latestTime agar akurat pada scan ulang maupun beda QR)
-    const parseScanTimeScore = (item: any): number => {
-      // 1. Prioritas tertinggi: scannedAtIso terbaru dari riwayat scan (akurat hingga detik untuk semua mode GPS/GeoIP & scan ulang)
-      if (Array.isArray(item.scanHistory) && item.scanHistory.length > 0) {
-        let latestIsoMs = 0;
-        for (const h of item.scanHistory) {
-          if (h?.scannedAtIso) {
-            const ms = Date.parse(String(h.scannedAtIso));
-            if (Number.isFinite(ms) && ms > latestIsoMs) {
-              latestIsoMs = ms;
-            }
-          }
-        }
-        if (latestIsoMs > 0) return latestIsoMs;
-      }
-
-      const rawLatest = String(item.latestTime || '').trim();
-      const str = rawLatest.toLowerCase();
-      const now = Date.now();
-
-      // 2. Format absolut pada latestTime (contoh: "29 Nov 2026, 10.00 WIB" atau ISO)
-      const parsedLatestAbs = parseIndonesianDateTimeMs(rawLatest);
-      if (parsedLatestAbs !== null) {
-        return parsedLatestAbs;
-      }
-
-      // 3. Format relatif pada latestTime (data seed / label relatif)
-      if (str.includes('baru saja') || str.includes('just now')) {
-        return now;
-      }
-
-      const sMatch = str.match(/(\d+)\s*(?:detik|dtk)\s*(?:yang\s*)?lalu/);
-      if (sMatch) {
-        return now - parseInt(sMatch[1], 10) * 1000;
-      }
-
-      const mMatch = str.match(/(\d+)\s*(?:menit|mnt|m)\s*(?:yang\s*)?lalu/);
-      if (mMatch) {
-        return now - parseInt(mMatch[1], 10) * 60 * 1000;
-      }
-
-      const hMatch = str.match(/(\d+)\s*(?:jam|j)\s*(?:yang\s*)?lalu/);
-      if (hMatch) {
-        return now - parseInt(hMatch[1], 10) * 3600 * 1000;
-      }
-
-      const dMatch = str.match(/(\d+)\s*(?:hari|d)\s*(?:yang\s*)?lalu/);
-      if (dMatch) {
-        return now - parseInt(dMatch[1], 10) * 86400 * 1000;
-      }
-
-      // 4. Fallback: scannedAt berformat Indonesia pada riwayat scan
-      if (Array.isArray(item.scanHistory) && item.scanHistory.length > 0) {
-        let latestHistMs = 0;
-        for (const h of item.scanHistory) {
-          const ms = parseIndonesianDateTimeMs(h?.scannedAt);
-          if (ms !== null && ms > latestHistMs) {
-            latestHistMs = ms;
-          }
-        }
-        if (latestHistMs > 0) return latestHistMs;
-      }
-
-      // 5. Fallback terakhir: createdAt atau Date native
-      if (item.createdAt) {
-        const cd = new Date(item.createdAt).getTime();
-        if (!isNaN(cd)) return cd;
-      }
-      if (rawLatest) {
-        const dt = new Date(rawLatest).getTime();
-        if (!isNaN(dt)) return dt;
-      }
-
-      return 0;
-    };
-
-    // Helper cerdas format tanggal dan jam scan terbaru (wajib tanggal dan jam WIB + waktu relatif yang bersih)
-    const getScanDateTimeDisplay = (item: any) => {
-      const score = parseScanTimeScore(item);
-      const d = new Date(score > 0 ? score : Date.now());
-
-      const dateStr = d.toLocaleDateString('id-ID', {
-        timeZone: 'Asia/Jakarta',
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      });
-
-      const formattedTime = new Intl.DateTimeFormat('en-GB', {
-        timeZone: 'Asia/Jakarta',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      }).format(d);
-      const timeStr = `${formattedTime} WIB`;
-
-      const rawTime = String(item.latestTime || '').trim();
-      let relativeStr: string;
-      if (rawTime && isRelativeTimeLabel(rawTime)) {
-        relativeStr = rawTime;
-      } else {
-        const diffSec = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
-        if (diffSec < 60) {
-          relativeStr = 'Baru saja';
-        } else if (diffSec < 3600) {
-          relativeStr = `${Math.floor(diffSec / 60)} menit yang lalu`;
-        } else if (diffSec < 86400) {
-          relativeStr = `${Math.floor(diffSec / 3600)} jam yang lalu`;
-        } else {
-          relativeStr = `${Math.floor(diffSec / 86400)} hari yang lalu`;
-        }
-      }
-
-      return { dateStr, timeStr, relativeStr, timestampMs: d.getTime() };
-    };
-
-    const sortedPoints = [...filteredPoints].sort((a, b) => {
-      if (scanSortBy === 'most-scans') {
-        return (b.totalScans || 0) - (a.totalScans || 0);
-      }
-      if (scanSortBy === 'today-scans') {
-        return (b.todayScans || 0) - (a.todayScans || 0);
-      }
-      if (scanSortBy === 'city-asc') {
-        return (a.city || '').localeCompare(b.city || '');
-      }
-      // default 'newest': wajib urut berdasarkan pemindaian terbaru ke terlama
-      return parseScanTimeScore(b) - parseScanTimeScore(a);
-    });
-
-    const totalPages = Math.ceil(sortedPoints.length / scanPerPage) || 1;
-    const paginatedPoints = sortedPoints.slice((scanPage - 1) * scanPerPage, scanPage * scanPerPage);
-
-    return (
-      <div 
-        className="flex-1 overflow-y-auto p-3.5 sm:p-5 md:p-6 lg:p-7 xl:p-8 pb-16 sm:pb-24 animate-in fade-in duration-300"
-        onScroll={() => {
-          if (openDropdownId) setOpenDropdownId(null);
-        }}
-      >
-        <div className="w-full max-w-[1720px] mx-auto space-y-5 sm:space-y-6 pb-8 sm:pb-12">
-          {/* TOP STATUS BAR AKTIVITAS SCAN */}
-          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700/80 rounded-2xl px-5 py-3.5 min-h-[62px] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center shrink-0">
-                <Scan size={16} />
-              </div>
-              <h2 className="text-sm sm:text-base font-bold tracking-tight text-slate-800 dark:text-zinc-100 leading-snug">
-                Log Pemantauan Aktivitas Scan
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-2 sm:flex items-center gap-2.5 w-full sm:w-auto">
-              <button
-                type="button"
-                onClick={() => {
-                  fetchScanData();
-                  triggerAlert('Diperbarui', 'Data telemetri pemindaian berhasil disinkronkan', 'success');
-                }}
-                disabled={isScanLoading}
-                className="w-full sm:w-auto h-10 px-4 sm:px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-              >
-                <span>{isScanLoading ? 'Menyinkronkan...' : 'Segarkan Data'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (!hasMapEverOpened) setHasMapEverOpened(true);
-                  setIsScanMapOpen(!isScanMapOpen);
-                }}
-                className="w-full sm:w-auto h-10 px-4 sm:px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
-              >
-                <span>{isScanMapOpen ? 'Tutup Maps' : 'Buka Maps'}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* ACCORDION PETA PERSEBARAN SCAN LIVE (SMOOTH FLUID ANIMATION) */}
-          <div
-            className={`grid transition-[grid-template-rows,opacity,margin] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-              isScanMapOpen
-                ? 'grid-rows-[1fr] opacity-100'
-                : 'grid-rows-[0fr] opacity-0 pointer-events-none -mt-5 sm:-mt-6'
-            }`}
-          >
-            <div className="overflow-hidden min-h-0">
-              <div className="pt-0.5 pb-1">
-                {hasMapEverOpened && (
-                  <ScanLocationMap
-                    points={sourcePoints}
-                    isLoading={isScanLoading}
-                    onClose={() => setIsScanMapOpen(false)}
-                  />
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* TABEL AKTIVITAS SCAN (KONSISTEN DENGAN TABEL LAIN) */}
-          <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700 rounded-2xl overflow-hidden shadow-xs">
-            {/* Filter & Pencarian Bar (Konsisten & Minimalis tanpa judul redundant) */}
-            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-zinc-800 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
-              {/* Search Bar */}
-              <div className="relative flex-1 min-w-0">
-                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
-                <input
-                  type="text"
-                  value={scanSearch}
-                  onChange={(e) => {
-                    setScanSearch(e.target.value);
-                    setScanPage(1);
-                  }}
-                  placeholder="Cari tag ID, PIN, brand, produk, kota, atau batch..."
-                  className="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full pl-9 pr-9 py-2 text-xs sm:text-sm text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:border-[#c28e62] transition-colors"
-                />
-                {scanSearch && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setScanSearch('');
-                      setScanPage(1);
-                    }}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 cursor-pointer"
-                  >
-                    <X size={14} />
-                  </button>
-                )}
-              </div>
-
-              {/* Controls Filter & Pengurutan */}
-              <div className="flex flex-wrap items-center gap-2.5">
-                {/* Status Filter */}
-                <div className="w-full sm:w-auto min-w-[140px] sm:min-w-[160px]">
-                  <CustomSelect
-                    value={scanStatusFilter}
-                    onChange={(val) => {
-                      setScanStatusFilter(val);
-                      setScanPage(1);
-                    }}
-                    placeholder="Semua Status"
-                    searchable={false}
-                    buttonClassName="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 hover:border-[#c28e62] rounded-full px-3.5 py-2 text-xs text-slate-700 dark:text-zinc-200 cursor-pointer flex justify-between items-center gap-2 transition-colors select-none"
-                    options={[
-                      { value: 'all', label: 'Semua Status' },
-                      { value: 'valid', label: 'Asli' },
-                      { value: 'repeated', label: 'Waspada' },
-                      { value: 'suspicious', label: 'Palsu' },
-                    ]}
-                  />
-                </div>
-
-                {/* Brand Filter */}
-                <div className="w-full sm:w-auto min-w-[140px] sm:min-w-[160px]">
-                  <CustomSelect
-                    value={scanBrandFilter}
-                    onChange={(val) => {
-                      setScanBrandFilter(val);
-                      setScanPage(1);
-                    }}
-                    placeholder="Semua Brand"
-                    searchable={true}
-                    buttonClassName="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 hover:border-[#c28e62] rounded-full px-3.5 py-2 text-xs text-slate-700 dark:text-zinc-200 cursor-pointer flex justify-between items-center gap-2 transition-colors select-none"
-                    options={scanBrandOptions}
-                  />
-                </div>
-
-                {/* Sort Filter */}
-                <div className="w-full sm:w-auto min-w-[140px] sm:min-w-[160px]">
-                  <CustomSelect
-                    value={scanSortBy}
-                    onChange={(val) => {
-                      setScanSortBy(val);
-                      setScanPage(1);
-                    }}
-                    placeholder="Urutkan"
-                    searchable={false}
-                    buttonClassName="w-full bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 hover:border-[#c28e62] rounded-full px-3.5 py-2 text-xs text-slate-700 dark:text-zinc-200 cursor-pointer flex justify-between items-center gap-2 transition-colors select-none"
-                    options={[
-                      { value: 'newest', label: 'Terbaru' },
-                      { value: 'most-scans', label: 'Scan Terbanyak' },
-                      { value: 'today-scans', label: 'Hari Ini Terbanyak' },
-                      { value: 'city-asc', label: 'Kota (A - Z)' },
-                    ]}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Reset filter button if active (seperti di brand & sku) */}
-            {(scanSearch || scanStatusFilter !== 'all' || scanBrandFilter !== 'all' || scanSortBy !== 'newest') && (
-              <div className="px-5 py-2.5 bg-slate-50/60 dark:bg-zinc-800/40 border-b border-slate-100 dark:border-zinc-800 flex items-center justify-between text-xs">
-                <span className="text-slate-500 dark:text-zinc-400">
-                  Menampilkan hasil filter: <strong className="text-slate-800 dark:text-zinc-200">{sortedPoints.length}</strong> peristiwa
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setScanSearch('');
-                    setScanStatusFilter('all');
-                    setScanBrandFilter('all');
-                    setScanSortBy('newest');
-                    setScanPage(1);
-                  }}
-                  className="text-xs text-[#c28e62] hover:underline font-semibold cursor-pointer"
-                >
-                  Reset Filter
-                </button>
-              </div>
-            )}
-
-            {/* Table Content (Ringkas, Rapi & Konsisten) */}
-            <div className="overflow-x-auto scrollbar-thin">
-              <table className="w-full text-left text-xs sm:text-sm whitespace-nowrap min-w-[760px]">
-                <thead className="bg-slate-50 dark:bg-zinc-800 border-b border-slate-200 dark:border-zinc-700 font-semibold text-slate-500 dark:text-zinc-400 uppercase tracking-wider text-[11px] select-none">
-                  <tr>
-                    <th className="px-5 py-3.5 whitespace-nowrap">Waktu Scan</th>
-                    <th className="px-5 py-3.5 whitespace-nowrap">Tag / QRCode</th>
-                    <th className="px-5 py-3.5">Nama Produk &amp; Brand</th>
-                    <th className="px-5 py-3.5 text-center whitespace-nowrap">Status &amp; Jumlah Scan</th>
-                    <th className="px-5 py-3.5 text-right whitespace-nowrap">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-zinc-800 text-slate-700 dark:text-zinc-300">
-                  {paginatedPoints.length > 0 ? (
-                    paginatedPoints.map((item) => {
-                      const isSuspicious = item.status === 'suspicious';
-                      const isRepeated = item.status === 'repeated';
-                      const timeInfo = getScanDateTimeDisplay(item);
-                      return (
-                        <tr
-                          key={item.id}
-                          tabIndex={0}
-                          onClick={() => {
-                            if (window.getSelection()?.toString()) return;
-                            handleOpenScanDetail(item);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.target !== e.currentTarget) return;
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault();
-                              handleOpenScanDetail(item);
-                            }
-                          }}
-                          className="group cursor-pointer hover:bg-slate-50/90 dark:hover:bg-zinc-800/70 focus-visible:outline-none focus-visible:bg-slate-50 dark:focus-visible:bg-zinc-800/80 transition-colors"
-                        >
-                          {/* 1. Waktu Scan */}
-                          <td className="px-5 py-3.5 whitespace-nowrap">
-                            <div className="leading-tight">
-                              <div className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-zinc-100 text-xs sm:text-sm">
-                                <span>{timeInfo.dateStr}</span>
-                                <NewBadge date={item.scanHistory?.[0]?.scannedAtIso || item.latestTime || item.createdAt} size="xs" />
-                              </div>
-                              <div className="flex items-center gap-1.5 mt-1 text-[11px] sm:text-xs text-slate-400 dark:text-zinc-500">
-                                <span className="font-mono font-medium text-slate-600 dark:text-zinc-300">{timeInfo.timeStr}</span>
-                                <span>•</span>
-                                <span>{timeInfo.relativeStr}</span>
-                              </div>
-                            </div>
-                          </td>
-
-                          {/* 2. Tag / QRCode & PIN */}
-                          <td className="px-5 py-3.5 whitespace-nowrap">
-                            <div>
-                              <span className="font-mono text-xs font-bold text-[#c28e62] bg-[#c28e62]/10 dark:bg-[#c28e62]/15 px-2.5 py-1 rounded-lg border border-[#c28e62]/20 tracking-wide inline-block">
-                                {item.latestTagId || '-'}
-                              </span>
-                              {item.pin && (
-                                <div className="flex items-center gap-1.5 mt-1 text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400 font-mono">
-                                  <span className="text-slate-400 dark:text-zinc-500 font-sans">PIN:</span>
-                                  <span className="font-semibold tracking-wider text-slate-700 dark:text-zinc-300">{item.pin}</span>
-                                </div>
-                              )}
-                            </div>
-                          </td>
-
-                          {/* 3. Nama Produk & Brand (Tanpa Gambar, Maksimal 2 Baris) */}
-                          <td className="px-5 py-3.5 whitespace-normal">
-                            <div className="max-w-[240px] sm:max-w-[320px]">
-                              <div 
-                                className="font-bold text-slate-800 dark:text-zinc-100 text-xs sm:text-sm leading-snug line-clamp-2 break-words whitespace-normal" 
-                                title={item.productType}
-                              >
-                                {item.productType}
-                              </div>
-                              <div className="flex items-center gap-1.5 mt-1 text-[11px] sm:text-xs">
-                                <span className="font-bold text-[#c28e62] uppercase tracking-wider text-xs">
-                                  {item.brand}
-                                </span>
-                                {item.batchId && (
-                                  <>
-                                    <span className="text-slate-300 dark:text-zinc-600">•</span>
-                                    <span className="font-mono text-[11px] sm:text-xs text-slate-400 dark:text-zinc-500 truncate max-w-[140px]">
-                                      {item.batchId}
-                                    </span>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          </td>
-
-                          {/* 4. Status & Jumlah Scan (Selaras dengan Penamaan di Peta) */}
-                          <td className="px-5 py-3.5 text-center whitespace-nowrap">
-                            <div className="flex flex-col items-center gap-1">
-                              <div>
-                                {isSuspicious ? (
-                                  <span
-                                    data-tooltip={`Palsu: Terdeteksi ${item.totalScans}x scan (melebihi batas aman 3x)`}
-                                    data-tooltip-pos="top"
-                                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 border border-rose-200/60 dark:border-rose-800/40 cursor-help"
-                                  >
-                                    <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0 animate-ping"></span>
-                                    <span>Palsu</span>
-                                  </span>
-                                ) : isRepeated ? (
-                                  <span
-                                    data-tooltip={`Waspada: Pemindaian berulang sebanyak ${item.totalScans}x`}
-                                    data-tooltip-pos="top"
-                                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200/60 dark:border-amber-800/40 cursor-help"
-                                  >
-                                    <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
-                                    <span>Waspada</span>
-                                  </span>
-                                ) : (
-                                  <span
-                                    data-tooltip="Asli: Pemindaian pertama sah (Otentikasi 1x)"
-                                    data-tooltip-pos="top"
-                                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200/60 dark:border-emerald-800/40 cursor-help"
-                                  >
-                                    <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
-                                    <span>Asli</span>
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-[11px] sm:text-xs text-slate-500 dark:text-zinc-400 flex items-center gap-1 justify-center mt-0.5">
-                                <span className="font-semibold text-slate-700 dark:text-zinc-300 font-mono">{item.totalScans}x scan</span>
-                              </div>
-                            </div>
-                          </td>
-
-                          {/* 5. Aksi: Button Bulat Icon Mata Saja (Desain Hover Samakan Button Aksi, Tooltip Persingkat Jelas) */}
-                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                            <div className="flex items-center justify-end">
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleOpenScanDetail(item);
-                                }}
-                                data-tooltip="Detail"
-                                data-tooltip-pos="left"
-                                aria-label="Detail"
-                                className="p-2 rounded-full transition-colors cursor-pointer text-slate-400 dark:text-zinc-500 group-hover:text-[#c28e62] group-hover:bg-[#c28e62]/10 dark:group-hover:bg-[#c28e62]/15 hover:text-[#b07d53] dark:hover:text-[#d4a379] hover:bg-[#c28e62]/15 dark:hover:bg-[#c28e62]/20 flex items-center justify-center"
-                              >
-                                <Eye size={16} />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  ) : (() => {
-                    const isScanFiltered = Boolean(scanSearch || scanStatusFilter !== 'all' || scanBrandFilter !== 'all');
-                    return (
-                      <TableEmptyRow
-                        colSpan={5}
-                        icon={<Scan size={22} className="stroke-[1.8]" />}
-                        isFiltered={isScanFiltered}
-                        title={isScanFiltered ? 'Tidak Ada Log Telemetri yang Cocok' : 'Belum Ada Aktivitas Pemindaian'}
-                        description={
-                          isScanFiltered
-                            ? 'Tidak ditemukan log pemindaian sesuai filter status, brand, atau kata kunci saat ini.'
-                            : 'Data telemetri lokasi dan riwayat verifikasi tag QR akan tampil otomatis di sini saat konsumen memindai produk.'
-                        }
-                        onResetFilter={() => {
-                          setScanSearch('');
-                          setScanStatusFilter('all');
-                          setScanBrandFilter('all');
-                          setScanPage(1);
-                        }}
-                      />
-                    );
-                  })()}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Pagination Controls */}
-            <TablePagination
-              currentPage={scanPage}
-              totalPages={totalPages}
-              totalItems={sortedPoints.length}
-              itemsPerPage={scanPerPage}
-              onPageChange={setScanPage}
-              onItemsPerPageChange={(val) => {
-                setScanPerPage(val);
-                setScanPage(1);
-              }}
-              itemName="peristiwa scan"
-            />
-          </div>
-        </div>
-
-        {/* MODAL DETAIL RIWAYAT TELEMETRI & PETA TITIK LOKASI SCAN */}
-        {isScanDetailModalOpen && (
-          <Suspense fallback={null}>
-            <ScanDetailModal
-              isOpen={isScanDetailModalOpen}
-              onClose={() => {
-                setIsScanDetailModalOpen(false);
-                setSelectedScanDetail(null);
-              }}
-              scan={selectedScanDetail}
-              onTriggerAlert={triggerAlert}
-            />
-          </Suspense>
-        )}
-      </div>
-    );
-  };
 
   const availableCount = tagsAvailableCount || (activeBatch?.availableCount ?? currentTags.filter((t: any) => t.status === 'Tersedia').length);
   const usedCount = tagsUsedCount || (activeBatch?.usedCount ?? currentTags.filter((t: any) => t.status === 'Telah Digunakan').length);
@@ -9454,9 +7027,50 @@ export default function App() {
           </div>
         </div>
       ) : activeMenu === 'dashboard' ? (
-          renderDashboardContent()
+          <DashboardPage
+            isSuperAdmin={isSuperAdmin}
+            batches={batches}
+            scanPoints={scanPoints}
+            dashboardStats={dashboardStats}
+            scanStats={scanStats}
+            managedBrands={managedBrands}
+            managedBrandNameSet={managedBrandNameSet}
+            onScrollDismiss={() => {
+              if (openDropdownId) setOpenDropdownId(null);
+            }}
+          />
         ) : activeMenu === 'brand' ? (
-          renderBrandContent()
+          <BrandPage
+            canManageBrands={canManageBrands}
+            canManageUsers={canManageUsers}
+            brandSearch={brandSearch}
+            setBrandSearch={setBrandSearch}
+            brandSortBy={brandSortBy}
+            setBrandSortBy={setBrandSortBy}
+            brandFilterStatus={brandFilterStatus}
+            setBrandFilterStatus={setBrandFilterStatus}
+            brandPage={brandPage}
+            setBrandPage={setBrandPage}
+            brandPerPage={brandPerPage}
+            setBrandPerPage={setBrandPerPage}
+            totalBrandPages={totalBrandPages}
+            filteredBrands={filteredBrands}
+            currentBrands={currentBrands}
+            users={users}
+            openBrandDropdownId={openBrandDropdownId}
+            getBrandProductList={getBrandProductList}
+            onOpenCreateBrand={handleOpenCreateBrand}
+            onOpenDetailBrand={handleOpenDetailBrand}
+            onOpenDetailUser={handleOpenDetailUser}
+            onToggleBrandStatus={handleToggleBrandStatus}
+            onOpenBrandDropdownMenu={openBrandDropdownMenu}
+            onToggleBrandDropdownMenu={toggleBrandDropdownMenu}
+            onScheduleCloseDropdowns={scheduleCloseActionDropdowns}
+            onScrollDismiss={() => {
+              if (openDropdownId) setOpenDropdownId(null);
+              if (openBrandDropdownId) setOpenBrandDropdownId(null);
+            }}
+          />
         ) : activeMenu === 'category' ? (
           <CategoryManager
             currentRole={currentRole}
@@ -9473,11 +7087,94 @@ export default function App() {
             onTrashChanged={refreshTrashCount}
           />
         ) : activeMenu === 'sku' ? (
-          renderSkuContent()
+          <SkuPage
+            skuSubView={skuSubView}
+            skuToEdit={skuToEdit}
+            canViewAllBrands={canViewAllBrands}
+            canManageSku={canManageSku}
+            brands={brands}
+            managedBrands={managedBrands}
+            categories={categories}
+            products={products}
+            filteredProducts={filteredProducts}
+            currentProducts={currentProducts}
+            skuSearch={skuSearch}
+            setSkuSearch={setSkuSearch}
+            skuFilterBrand={skuFilterBrand}
+            setSkuFilterBrand={setSkuFilterBrand}
+            skuSortBy={skuSortBy}
+            setSkuSortBy={setSkuSortBy}
+            skuPage={skuPage}
+            setSkuPage={setSkuPage}
+            skuPerPage={skuPerPage}
+            setSkuPerPage={setSkuPerPage}
+            totalSkuPages={totalSkuPages}
+            openSkuDropdownId={openSkuDropdownId}
+            getSkuBatches={getSkuBatches}
+            resolveCategoryHierarchy={resolveCategoryHierarchy}
+            onOpenCreateSku={handleOpenCreateSku}
+            onOpenDetailSku={handleOpenDetailSku}
+            onOpenSkuDropdownMenu={openSkuDropdownMenu}
+            onToggleSkuDropdownMenu={toggleSkuDropdownMenu}
+            onScheduleCloseDropdowns={scheduleCloseActionDropdowns}
+            onScrollDismiss={() => {
+              if (openDropdownId) setOpenDropdownId(null);
+              if (openBrandDropdownId) setOpenBrandDropdownId(null);
+              if (openUserDropdownId) setOpenUserDropdownId(null);
+              if (openSkuDropdownId) setOpenSkuDropdownId(null);
+            }}
+            onBackFromForm={() => {
+              requestLeaveSkuPage(() => {
+                setIsSkuFormDirty(false);
+                setSkuSubView('list');
+                setSkuToEdit(null);
+              });
+            }}
+            onSaveNewSku={handleSaveNewSkuFromPage}
+            onUpdateSku={handleUpdateSkuFromPage}
+            onAlert={triggerAlert}
+            onDirtyChange={setIsSkuFormDirty}
+            onCategoriesUpdated={setCategories}
+          />
         ) : activeMenu === 'users' ? (
           renderUsersContent()
         ) : activeMenu === 'scan' ? (
-          renderScanContent()
+          <ScanTelemetryPage
+            isSuperAdmin={isSuperAdmin}
+            scanPoints={scanPoints}
+            brands={brands}
+            managedBrands={managedBrands}
+            managedBrandNameSet={managedBrandNameSet}
+            isScanLoading={isScanLoading}
+            scanSearch={scanSearch}
+            setScanSearch={setScanSearch}
+            scanStatusFilter={scanStatusFilter}
+            setScanStatusFilter={setScanStatusFilter}
+            scanBrandFilter={scanBrandFilter}
+            setScanBrandFilter={setScanBrandFilter}
+            scanSortBy={scanSortBy}
+            setScanSortBy={setScanSortBy}
+            scanPage={scanPage}
+            setScanPage={setScanPage}
+            scanPerPage={scanPerPage}
+            setScanPerPage={setScanPerPage}
+            isScanMapOpen={isScanMapOpen}
+            setIsScanMapOpen={setIsScanMapOpen}
+            hasMapEverOpened={hasMapEverOpened}
+            setHasMapEverOpened={setHasMapEverOpened}
+            selectedScanDetail={selectedScanDetail}
+            isScanDetailModalOpen={isScanDetailModalOpen}
+            onOpenScanDetail={handleOpenScanDetail}
+            onCloseScanDetail={() => {
+              setIsScanDetailModalOpen(false);
+              setSelectedScanDetail(null);
+            }}
+            onRefreshScanData={fetchScanData}
+            onScrollDismiss={() => {
+              if (openDropdownId) setOpenDropdownId(null);
+            }}
+            onTriggerAlert={triggerAlert}
+          />
         ) : activeMenu === 'trash' ? (
           <TrashManager
             initialData={trashCache}
@@ -11450,7 +9147,7 @@ export default function App() {
                             140 / Math.max(10, activeTagTemplate.sticker.widthMm),
                             155 / Math.max(10, activeTagTemplate.sticker.heightMm)
                           )}
-                          sampleBatch={batchToDownload}
+                          sampleBatch={batchToDownload || undefined}
                         />
                       </Suspense>
                     </div>

@@ -26,8 +26,7 @@ class SendSecurityAlertJob implements ShouldQueue
         public string $subject,
         public string $plainText,
         public string $htmlBody
-    ) {
-    }
+    ) {}
 
     public function handle(): void
     {

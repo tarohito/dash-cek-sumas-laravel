@@ -15,6 +15,7 @@ import {
   ChevronDown,
   ChevronRight,
 } from 'lucide-react';
+import type { NotificationItem } from '../types/models';
 
 export type NotificationCategoryFilter = 'all' | 'important' | 'reset' | 'scan' | 'edit';
 
@@ -36,7 +37,7 @@ export interface NotificationRoleScope {
 interface NotificationPanelProps {
   isOpen: boolean;
   notifPos: { top: number; right: number };
-  notifications: any[];
+  notifications: NotificationItem[];
   unreadCount: number;
   counts: NotificationCounts;
   activeCategory: NotificationCategoryFilter;
@@ -466,7 +467,7 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
                                   disabled={processingResetId === item.sourceId}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    onRespondPasswordReset(item.sourceId, 'approve', item);
+                                    onRespondPasswordReset(item.sourceId || item.id, 'approve', item);
                                   }}
                                   className="h-8 sm:h-7 px-3 rounded-lg text-[11px] font-semibold text-white bg-[#c28e62] hover:bg-[#b07d53] disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center transition-colors cursor-pointer whitespace-nowrap"
                                 >
@@ -479,7 +480,7 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
                                   disabled={processingResetId === item.sourceId}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    onRespondPasswordReset(item.sourceId, 'reject', item);
+                                    onRespondPasswordReset(item.sourceId || item.id, 'reject', item);
                                   }}
                                   className="h-8 sm:h-7 px-2.5 rounded-lg text-[11px] font-medium border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-200 dark:hover:border-rose-900/60 hover:bg-rose-50/50 dark:hover:bg-rose-950/30 disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center transition-colors cursor-pointer whitespace-nowrap"
                                 >

@@ -30,7 +30,8 @@ class StatsCacheService
      * Scoped read-through cache that automatically invalidates whenever any write bumps the version.
      *
      * @template T
-     * @param callable(): T $resolver
+     *
+     * @param  callable(): T  $resolver
      * @return T
      */
     public static function remember(string $namespace, array $scope, callable $resolver, int $ttlSeconds = 15)

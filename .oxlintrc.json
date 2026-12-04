@@ -1,0 +1,12 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react"],
+  "ignorePatterns": ["src/utils/kodeMonoFont.ts", "public/**", "vendor/**"],
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "warn",
+    "no-unused-vars": "warn",
+    "no-empty": "off",
+    "no-control-regex": "off"
+  }
+}

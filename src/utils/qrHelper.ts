@@ -4,7 +4,7 @@ export interface TagItem {
   tagNumber: string;
   pin: string;
   status?: string;
-  project?: string;
+  project?: string | null;
 }
 
 export interface BatchItem {

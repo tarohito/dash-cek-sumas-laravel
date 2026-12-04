@@ -3,6 +3,7 @@ export type ScanSecurityStatus = 'valid' | 'repeated' | 'suspicious';
 export interface ScanHistoryItem {
   scanNumber: number;
   scannedAt: string;
+  scannedAtIso?: string;
   city: string;
   province: string;
   venue?: string;

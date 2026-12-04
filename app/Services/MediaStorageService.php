@@ -64,6 +64,7 @@ class MediaStorageService
                 $tmpPath = $absolutePath . '.tmp.' . bin2hex(random_bytes(4));
                 if (@file_put_contents($tmpPath, $binary, LOCK_EX) === false) {
                     @unlink($tmpPath);
+
                     return $trimmed;
                 }
                 if (!@rename($tmpPath, $absolutePath)) {
