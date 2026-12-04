@@ -11,6 +11,7 @@ import {
   Layers,
   LayoutTemplate,
   Loader2,
+  RefreshCw,
   RotateCcw,
   Search,
   Trash2,
@@ -442,8 +443,9 @@ export const TrashManager: React.FC<TrashManagerProps> = ({
               type="button"
               onClick={() => fetchTrash(items.length > 0)}
               disabled={isLoading || isRefreshing}
-              className="w-full sm:w-auto h-10 px-4 sm:px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
+              className="w-full sm:w-auto h-10 px-4 sm:px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap active:scale-95"
             >
+              <RefreshCw size={14} className={`shrink-0 ${isLoading || isRefreshing ? 'animate-spin' : ''}`} />
               <span>{isLoading || isRefreshing ? 'Menyinkronkan...' : 'Segarkan'}</span>
             </button>
             <button

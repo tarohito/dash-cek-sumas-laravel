@@ -501,9 +501,8 @@ export const ProfileAccountPage: React.FC<ProfileAccountPageProps> = ({
                     <button
                       type="button"
                       onClick={closePasswordChange}
-                      className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-600 dark:text-zinc-300 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                      className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-600 dark:text-zinc-300 text-xs font-semibold inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
                     >
-                      <X size={13} />
                       <span>Batal Ganti</span>
                     </button>
                   ) : (
@@ -554,9 +553,8 @@ export const ProfileAccountPage: React.FC<ProfileAccountPageProps> = ({
             <button
               type="button"
               onClick={closePasswordChange}
-              className="h-8 px-3 rounded-full border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700 text-slate-600 dark:text-zinc-300 text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+              className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700 text-slate-600 dark:text-zinc-300 text-xs font-semibold inline-flex items-center justify-center transition-colors cursor-pointer"
             >
-              <X size={13} />
               <span>Batal</span>
             </button>
           </div>

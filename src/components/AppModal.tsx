@@ -30,6 +30,12 @@ const MODAL_BUTTON_LAYOUT_CLASS: Record<ModalButtonLayout, string> = {
 
 /**
  * Returns the canonical pill button class string for modal footers and confirmation actions.
+ *
+ * Sumas Button Icon Standard:
+ * - WITH icon (14–15px, `gap-1.5`, `shrink-0`): Create/Add CTAs (`Plus`), Transfer/Export (`Download`/`Upload`),
+ *   Sync/Restore (`RefreshCw`/`RotateCcw`), Destructive toolbar/bulk actions (`Trash2`), Utility triggers (`Sliders`, `MapPin`, `FolderKanban`, `Copy`, `KeyRound`, `Sparkles`).
+ * - WITHOUT icon (clean text-only): Generic submit/save (`Simpan ...`, `Masuk`), cancel/close/back (`Batal`, `Tutup`, `Kembali`),
+ *   reset/test (`Reset`, `Uji Coba`), and confirmation modal buttons (`Ya, Hapus`, `Lanjutkan`). Loading states use `isLoading` spinner.
  */
 export const getModalButtonClass = (
   variant: ModalButtonVariant = 'secondary',

@@ -5,6 +5,9 @@ import {
   MapPin,
   Bell,
   Database,
+  Download,
+  RefreshCw,
+  Upload,
   ChevronUp,
   ChevronDown,
   X,
@@ -637,7 +640,7 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
     <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 md:p-6 lg:p-7 xl:p-8 pb-16 sm:pb-24 animate-in fade-in duration-300">
       <div className="w-full max-w-[1720px] mx-auto space-y-5 sm:space-y-6 pb-8 sm:pb-12">
         
-        {/* TOP STATUS BAR: STANDAR TINGGI & BUTTON TANPA ICON */}
+        {/* TOP STATUS BAR: STANDAR TINGGI & BUTTON KONSISTEN */}
         <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-700/80 rounded-2xl px-5 py-3.5 min-h-[62px] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-[#c28e62]/10 text-[#c28e62] flex items-center justify-center shrink-0">
@@ -683,9 +686,10 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
               type="button"
               disabled={isLoadingSettings}
               onClick={loadSettingsFromServer}
-              className="h-8 px-3.5 rounded-full border border-amber-300 dark:border-amber-700 bg-white dark:bg-zinc-900 hover:bg-amber-100/60 dark:hover:bg-amber-900/40 text-amber-800 dark:text-amber-200 text-xs font-semibold cursor-pointer shrink-0 transition-colors"
+              className="h-8 px-3.5 rounded-full border border-amber-300 dark:border-amber-700 bg-white dark:bg-zinc-900 hover:bg-amber-100/60 dark:hover:bg-amber-900/40 text-amber-800 dark:text-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
             >
-              {isLoadingSettings ? 'Memuat...' : 'Muat Ulang'}
+              <RefreshCw size={13} className={`shrink-0 ${isLoadingSettings ? 'animate-spin' : ''}`} />
+              <span>{isLoadingSettings ? 'Memuat...' : 'Muat Ulang'}</span>
             </button>
           </div>
         )}
@@ -1516,8 +1520,9 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                       type="button"
                       disabled={!canManage || isDownloadingBackup}
                       onClick={handleDownloadBackup}
-                      className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95"
+                      className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95"
                     >
+                      <Download size={15} className="shrink-0" />
                       <span>
                         {isDownloadingBackup
                           ? 'Menyiapkan Cadangan...'
@@ -1587,12 +1592,13 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
                     />
                     <label
                       htmlFor={canManage ? 'cleanBackupInput' : undefined}
-                      className={`w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all whitespace-nowrap ${
+                      className={`w-full sm:w-auto h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap ${
                         canManage
                           ? 'hover:bg-slate-50 dark:hover:bg-zinc-700 cursor-pointer active:scale-95'
                           : 'opacity-50 cursor-not-allowed pointer-events-none'
                       }`}
                     >
+                      <Upload size={15} className="shrink-0" />
                       <span>Pilih Berkas (.json)</span>
                     </label>
                   </div>

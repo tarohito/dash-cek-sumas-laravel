@@ -1,5 +1,5 @@
 import React from 'react';
-import { Ban, Box, Building2, CheckCircle2, MoreVertical, Search, X } from 'lucide-react';
+import { Ban, Box, Building2, CheckCircle2, MoreVertical, Plus, Search, X } from 'lucide-react';
 import { BusinessTypeBadge, CustomSelect, TablePagination } from '../components/AppControls';
 import { NewBadge } from '../components/NewBadge';
 import { TableEmptyRow } from '../components/TableEmptyState';
@@ -86,8 +86,9 @@ export const BrandPage: React.FC<BrandPageProps> = ({
             <button
               type="button"
               onClick={onOpenCreateBrand}
-              className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
+              className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap active:scale-95"
             >
+              <Plus size={15} className="shrink-0" />
               <span>Tambah Brand / Merk</span>
             </button>
           )}

@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react';
-import { Eye, Scan, Search, X } from 'lucide-react';
+import { Eye, MapPin, RefreshCw, Scan, Search, X } from 'lucide-react';
 import { CustomSelect, TablePagination } from '../components/AppControls';
 import { NewBadge } from '../components/NewBadge';
 import { TableEmptyRow } from '../components/TableEmptyState';
@@ -351,8 +351,9 @@ export const ScanTelemetryPage: React.FC<ScanTelemetryPageProps> = ({
                 onTriggerAlert('Diperbarui', 'Data telemetri pemindaian berhasil disinkronkan', 'success');
               }}
               disabled={isScanLoading}
-              className="w-full sm:w-auto h-10 px-4 sm:px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
+              className="w-full sm:w-auto h-10 px-4 sm:px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap active:scale-95"
             >
+              <RefreshCw size={14} className={`shrink-0 ${isScanLoading ? 'animate-spin' : ''}`} />
               <span>{isScanLoading ? 'Menyinkronkan...' : 'Segarkan Data'}</span>
             </button>
 
@@ -362,8 +363,9 @@ export const ScanTelemetryPage: React.FC<ScanTelemetryPageProps> = ({
                 if (!hasMapEverOpened) setHasMapEverOpened(true);
                 setIsScanMapOpen(!isScanMapOpen);
               }}
-              className="w-full sm:w-auto h-10 px-4 sm:px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
+              className="w-full sm:w-auto h-10 px-4 sm:px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap active:scale-95"
             >
+              <MapPin size={15} className="shrink-0" />
               <span>{isScanMapOpen ? 'Tutup Maps' : 'Buka Maps'}</span>
             </button>
           </div>

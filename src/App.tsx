@@ -6078,8 +6078,9 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleOpenCreateUser}
-                  className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
+                  className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap active:scale-95"
                 >
+                  <Plus size={15} className="shrink-0" />
                   <span>Tambah Pengguna</span>
                 </button>
               ) : null
@@ -6679,9 +6680,9 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleOpenTagStudio}
-                    className="w-full sm:w-auto h-10 px-4 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:border-[#c28e62] text-slate-700 dark:text-zinc-200 hover:text-[#c28e62] text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap active:scale-95"
+                    className="w-full sm:w-auto h-10 px-4 sm:px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap active:scale-95"
                   >
-                    <Sliders size={15} />
+                    <Sliders size={15} className="shrink-0" />
                     <span>Layout Tag</span>
                   </button>
                 )}
@@ -6690,8 +6691,9 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setIsCreateBatchModalOpen(true)}
-                    className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
+                    className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap active:scale-95"
                   >
+                    <Plus size={15} className="shrink-0" />
                     <span>Generate Batch Baru</span>
                   </button>
                 )}
@@ -8578,7 +8580,8 @@ export default function App() {
                         data-tooltip="Unduh Lembar Cetak PDF A3+ / File CSV"
                         data-tooltip-pos="top"
                       >
-                        Unduh
+                        <Download size={14} className="shrink-0" />
+                        <span>Unduh</span>
                       </ModalButton>
                     )}
                     {hasAllocatedTabSelection && selectedTagKind === 'allocated' && canAllocateBatch && (
@@ -8587,7 +8590,7 @@ export default function App() {
                         disabled={isDeletingTags}
                         onClick={() => openTagActionConfirm('deallocate')}
                       >
-                        <RotateCcw size={14} />
+                        <RotateCcw size={14} className="shrink-0" />
                         <span>Lepas dari Proyek ({selectedTagsToAllocate.length})</span>
                       </ModalButton>
                     )}
@@ -8597,7 +8600,7 @@ export default function App() {
                         disabled={isDeletingTags}
                         onClick={() => openTagActionConfirm(selectedTagKind === 'allocated' ? 'delete_allocated' : 'delete_available')}
                       >
-                        <Trash2 size={14} />
+                        <Trash2 size={14} className="shrink-0" />
                         <span>Hapus ({selectedTagsToAllocate.length})</span>
                       </ModalButton>
                     )}
@@ -8606,7 +8609,8 @@ export default function App() {
                         variant="primary"
                         onClick={() => setIsAllocateModalOpen(true)}
                       >
-                        Alokasikan ke Proyek
+                        <FolderKanban size={14} className="shrink-0" />
+                        <span>Alokasikan ke Proyek</span>
                       </ModalButton>
                     )}
                   </div>

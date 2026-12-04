@@ -423,9 +423,10 @@ export const CategorySpecDrawer: React.FC<CategorySpecDrawerProps> = ({
           <button
             type="button"
             onClick={handleAddField}
-            className="w-full h-10 px-5 rounded-full border border-dashed border-[#c28e62]/60 hover:border-[#c28e62] bg-[#c28e62]/5 hover:bg-[#c28e62]/10 text-xs sm:text-sm font-semibold text-[#c28e62] dark:text-[#d4a379] transition-all cursor-pointer inline-flex items-center justify-center active:scale-95"
+            className="w-full h-10 px-5 rounded-full border border-dashed border-[#c28e62]/60 hover:border-[#c28e62] bg-[#c28e62]/5 hover:bg-[#c28e62]/10 text-xs sm:text-sm font-semibold text-[#c28e62] dark:text-[#d4a379] transition-all cursor-pointer inline-flex items-center justify-center gap-1.5 active:scale-95"
           >
-            Tambah Bidang Atribut
+            <Plus size={15} className="shrink-0" />
+            <span>Tambah Bidang Atribut</span>
           </button>
         </div>
 

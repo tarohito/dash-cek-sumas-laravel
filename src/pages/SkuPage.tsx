@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react';
-import { Box, ChevronRight, MoreVertical, QrCode, Search, X } from 'lucide-react';
+import { Box, ChevronRight, MoreVertical, Plus, QrCode, Search, X } from 'lucide-react';
 import { CustomSelect, TablePagination } from '../components/AppControls';
 import { isRecentlyCreated, NewBadge } from '../components/NewBadge';
 import { TableEmptyRow } from '../components/TableEmptyState';
@@ -147,8 +147,9 @@ export const SkuPage: React.FC<SkuPageProps> = ({
             <button
               type="button"
               onClick={onOpenCreateSku}
-              className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap active:scale-95"
+              className="w-full sm:w-auto h-10 px-5 rounded-full bg-[#c28e62] hover:bg-[#b07d53] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer whitespace-nowrap active:scale-95"
             >
+              <Plus size={15} className="shrink-0" />
               <span>Tambah SKU Produk</span>
             </button>
           )}
