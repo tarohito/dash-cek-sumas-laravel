@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Bell,
@@ -14,7 +14,6 @@ import {
   Loader2,
   ChevronDown,
   ChevronRight,
-  Search,
 } from 'lucide-react';
 import type { NotificationItem } from '../types/models';
 
@@ -133,39 +132,6 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
       ? `Admin Brand · ${managedBrands.slice(0, 2).join(', ')}${managedBrands.length > 2 ? ` +${managedBrands.length - 2}` : ''}`
       : 'Admin Brand · Brand Anda';
 
-  const [notifSearch, setNotifSearch] = useState('');
-
-  useEffect(() => {
-    if (!isOpen) setNotifSearch('');
-  }, [isOpen]);
-
-  const filteredNotifications = useMemo(() => {
-    const q = notifSearch.trim().toLowerCase();
-    if (!q) return notifications;
-    return notifications.filter((item) => {
-      const haystack = [
-        item.title,
-        item.subtitle,
-        item.description,
-        item.brandName,
-        item.brand,
-        item.batchId,
-        item.city,
-        item.province,
-        item.deviceInfo,
-        item.category,
-        item.status,
-        item.user?.name,
-        item.user?.email,
-        item.user?.username,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(q);
-    });
-  }, [notifications, notifSearch]);
-
   const cleanSecondaryLabel = secondaryPageLabel.replace(/\s*→\s*$/, '').trim();
 
   const isCompactMobile = viewportWidth < 640;
@@ -272,33 +238,6 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
           })}
         </div>
 
-        {/* SEARCH BAR NOTIFIKASI */}
-        <div className="px-3.5 sm:px-4 py-2 border-b border-slate-100 dark:border-zinc-800 bg-slate-50/40 dark:bg-zinc-900/40 flex-shrink-0">
-          <div className="relative">
-            <Search
-              size={13}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500 pointer-events-none"
-            />
-            <input
-              type="text"
-              value={notifSearch}
-              onChange={(e) => setNotifSearch(e.target.value)}
-              placeholder="Cari notifikasi, brand, batch, atau pengguna..."
-              className="w-full pl-8 pr-7 py-1.5 bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full text-xs text-slate-700 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:border-[#c28e62] transition-colors"
-            />
-            {notifSearch && (
-              <button
-                type="button"
-                onClick={() => setNotifSearch('')}
-                aria-label="Hapus pencarian notifikasi"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 cursor-pointer"
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
-        </div>
-
         {/* INLINE FEEDBACK BANNER */}
         {notifToast && (
           <div className="px-4 py-2 bg-slate-50 dark:bg-zinc-800/70 border-b border-slate-100 dark:border-zinc-800 text-xs text-slate-700 dark:text-zinc-200 flex items-center gap-2 flex-shrink-0 animate-in fade-in duration-150">
@@ -325,36 +264,25 @@ export const NotificationPanel: React.FC<NotificationPanelProps> = ({
                 </div>
               ))}
             </div>
-          ) : filteredNotifications.length === 0 ? (
+          ) : notifications.length === 0 ? (
             <div className="py-14 px-6 text-center">
               <div className="w-10 h-10 rounded-xl bg-slate-50 dark:bg-zinc-800/80 border border-slate-100 dark:border-zinc-800 text-slate-400 dark:text-zinc-500 flex items-center justify-center mx-auto mb-3">
                 <Bell size={18} strokeWidth={1.75} />
               </div>
               <p className="text-[13px] font-semibold text-slate-800 dark:text-zinc-200">
-                {notifSearch.trim() ? 'Notifikasi tidak ditemukan' : 'Belum ada notifikasi'}
+                Belum ada notifikasi
               </p>
               <p className="text-xs text-slate-400 dark:text-zinc-500 mt-1 max-w-[260px] mx-auto leading-relaxed">
-                {notifSearch.trim()
-                  ? `Tidak ada notifikasi yang cocok dengan kata kunci "${notifSearch}".`
-                  : activeCategory === 'important'
-                    ? 'Tidak ada peringatan kritis atau pengajuan yang menunggu tindakan.'
-                    : activeCategory === 'reset'
-                      ? 'Belum ada permohonan reset kata sandi.'
-                      : 'Semua pembaruan terbaru pada kategori ini akan muncul di sini.'}
+                {activeCategory === 'important'
+                  ? 'Tidak ada peringatan kritis atau pengajuan yang menunggu tindakan.'
+                  : activeCategory === 'reset'
+                    ? 'Belum ada permohonan reset kata sandi.'
+                    : 'Semua pembaruan terbaru pada kategori ini akan muncul di sini.'}
               </p>
-              {notifSearch.trim() && (
-                <button
-                  type="button"
-                  onClick={() => setNotifSearch('')}
-                  className="mt-3 text-xs font-semibold text-[#c28e62] hover:underline cursor-pointer"
-                >
-                  Reset pencarian
-                </button>
-              )}
             </div>
           ) : (
             <>
-              {filteredNotifications.map((item) => {
+              {notifications.map((item) => {
                 const isReset = item.category === 'password_reset';
                 const isScan = item.category === 'scan' || item.category === 'scan_anomaly';
                 const isEdit = item.category === 'edit';

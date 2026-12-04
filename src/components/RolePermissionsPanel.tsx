@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ChevronDown, Lock, Search, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { ChevronDown, Lock } from 'lucide-react';
 import { CustomCheckbox } from './CustomCheckbox';
 import {
   ALL_PERMISSIONS,
@@ -31,35 +31,8 @@ export const RolePermissionsPanel: React.FC<RolePermissionsPanelProps> = ({
   onDiscardChanges,
 }) => {
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
-  const [searchQuery, setSearchQuery] = useState('');
   const hasChanges = changedKeys.size > 0;
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-
-  const visibleGroups = useMemo(() => {
-    if (!normalizedQuery) return PERMISSION_GROUPS;
-    return PERMISSION_GROUPS.map((group) => {
-      const groupTitleMatch = group.title.toLowerCase().includes(normalizedQuery);
-      const matchedPerms = groupTitleMatch
-        ? group.permissions
-        : group.permissions.filter(
-            (p) =>
-              p.label.toLowerCase().includes(normalizedQuery) ||
-              p.description.toLowerCase().includes(normalizedQuery) ||
-              p.key.toLowerCase().includes(normalizedQuery)
-          );
-      return { ...group, permissions: matchedPerms };
-    }).filter((g) => g.permissions.length > 0);
-  }, [normalizedQuery]);
-
-  const totalMatchedPerms = useMemo(
-    () => visibleGroups.reduce((sum, g) => sum + g.permissions.length, 0),
-    [visibleGroups]
-  );
-
-  const allCollapsed =
-    !normalizedQuery &&
-    visibleGroups.length > 0 &&
-    visibleGroups.every((g) => collapsedGroups.has(g.id));
+  const allCollapsed = PERMISSION_GROUPS.every((g) => collapsedGroups.has(g.id));
 
   const toggleGroupCollapse = (groupId: string) => {
     setCollapsedGroups((prev) => {
@@ -151,38 +124,6 @@ export const RolePermissionsPanel: React.FC<RolePermissionsPanelProps> = ({
         })}
       </div>
 
-      {/* Bar Pencarian Hak Akses */}
-      <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-white dark:bg-zinc-900">
-        <div className="relative flex-1 min-w-0">
-          <Search
-            size={15}
-            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500 pointer-events-none"
-          />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari modul, izin aksi, deskripsi, atau kode akses..."
-            className="w-full pl-9 pr-9 py-2 bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full text-xs sm:text-sm text-slate-700 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:border-[#c28e62] transition-colors"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Hapus pencarian izin"
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 cursor-pointer"
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
-        {normalizedQuery && (
-          <span className="text-xs text-slate-500 dark:text-zinc-400 tabular-nums whitespace-nowrap shrink-0">
-            Menampilkan <strong className="text-slate-800 dark:text-zinc-100">{totalMatchedPerms}</strong> dari {ALL_PERMISSIONS.length} izin
-          </span>
-        )}
-      </div>
-
       {/* Tabel Matriks Izin (Header & Tipografi Konsisten dengan Tabel Dashboard Lainnya) */}
       <div className="overflow-x-auto scrollbar-thin">
         <table className="w-full text-left text-xs sm:text-sm min-w-[640px]">
@@ -223,33 +164,14 @@ export const RolePermissionsPanel: React.FC<RolePermissionsPanelProps> = ({
           </thead>
 
           <tbody className="divide-y divide-slate-100 dark:divide-zinc-800 text-slate-700 dark:text-zinc-300">
-            {visibleGroups.length === 0 ? (
-              <tr>
-                <td colSpan={3} className="px-5 py-12 text-center">
-                  <p className="text-sm font-semibold text-slate-700 dark:text-zinc-200">
-                    Izin tidak ditemukan
-                  </p>
-                  <p className="text-xs text-slate-400 dark:text-zinc-500 mt-1">
-                    Tidak ada modul atau izin akses yang cocok dengan "{searchQuery}".
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setSearchQuery('')}
-                    className="mt-3 h-8 px-4 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs font-semibold transition-all cursor-pointer active:scale-95"
-                  >
-                    Reset Pencarian
-                  </button>
-                </td>
-              </tr>
-            ) : (
-            visibleGroups.map((group) => {
+            {PERMISSION_GROUPS.map((group) => {
               const groupPermKeys = group.permissions.map((p) => p.key);
               const brandPermList = draft['Admin Brand'] || [];
               const brandActiveInGroup = groupPermKeys.filter((k) =>
                 brandPermList.includes(k)
               ).length;
               const allBrandSelectedInGroup = brandActiveInGroup === groupPermKeys.length;
-              const isCollapsed = !normalizedQuery && collapsedGroups.has(group.id);
+              const isCollapsed = collapsedGroups.has(group.id);
               const modifiedInGroupCount = groupPermKeys.filter((k) =>
                 changedKeys.has(k)
               ).length;
@@ -402,7 +324,7 @@ export const RolePermissionsPanel: React.FC<RolePermissionsPanelProps> = ({
                     })}
                 </React.Fragment>
               );
-            }))}
+            })}
           </tbody>
         </table>
       </div>
