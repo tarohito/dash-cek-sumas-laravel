@@ -21,14 +21,39 @@ class SettingsController extends Controller
         }
 
         $row = DB::table('system_settings')->where('key', 'app_settings')->first(['value', 'updatedAt']);
-        if ($row && !empty($row->value)) {
-            $decoded = json_decode((string) $row->value, true);
-            $merged = SecurityPolicyService::mergeSystemSettings(is_array($decoded) ? $decoded : []);
-            return response()->json([...$merged, 'updatedAt' => $row->updatedAt]);
-        }
+        $decoded = ($row && !empty($row->value)) ? json_decode((string) $row->value, true) : [];
+        $merged = SecurityPolicyService::mergeSystemSettings(is_array($decoded) ? $decoded : []);
+        $support = SecurityPolicyService::loadProviderSupportSettings($merged['providerSupport']);
+        $merged['providerSupport'] = [
+            'whatsappEnabled' => $support['whatsappEnabled'],
+            'whatsappNumber' => $support['whatsappNumber'],
+            'label' => $support['label'],
+            'defaultMessage' => $support['defaultMessage'],
+        ];
 
-        $defaults = SecurityPolicyService::mergeSystemSettings(SecurityPolicyService::defaultSystemSettings());
-        return response()->json([...$defaults, 'updatedAt' => 'Belum pernah diubah']);
+        $updatedAt = ($row && !empty($row->updatedAt))
+            ? (string) $row->updatedAt
+            : ($support['updatedAt'] !== '' ? $support['updatedAt'] : 'Belum pernah diubah');
+
+        return response()->json([...$merged, 'updatedAt' => $updatedAt]);
+    }
+
+    public function supportContact(Request $request): JsonResponse
+    {
+        $support = SecurityPolicyService::loadProviderSupportSettings();
+        $enabled = (bool) ($support['whatsappEnabled'] ?? false);
+        $rawNumber = (string) ($support['whatsappNumber'] ?? '');
+        $normalized = (string) ($support['normalizedWhatsappNumber'] ?? '');
+        $label = (string) ($support['label'] ?? 'Hubungi Bantuan');
+        $defaultMessage = (string) ($support['defaultMessage'] ?? 'Halo Tim Layanan, saya membutuhkan bantuan terkait dashboard.');
+
+        return response()->json([
+            'enabled' => $enabled && $normalized !== '',
+            'whatsappNumber' => $normalized,
+            'displayNumber' => $rawNumber,
+            'label' => $label,
+            'defaultMessage' => $defaultMessage !== '' ? $defaultMessage : 'Halo Tim Layanan, saya membutuhkan bantuan terkait dashboard.',
+        ]);
     }
 
     public function update(Request $request): JsonResponse
@@ -37,26 +62,136 @@ class SettingsController extends Controller
             return $this->deny($request);
         }
 
-        $merged = SecurityPolicyService::mergeSystemSettings($request->all());
-        $gwUrl = trim((string) ($merged['notifications']['whatsappGatewayUrl'] ?? ''));
-        if ($gwUrl !== '') {
-            $urlCheck = SecurityHardeningService::validatePublicWebhookUrl($gwUrl);
-            if (!$urlCheck['valid']) {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'URL WhatsApp Gateway tidak valid atau mengarah ke jaringan lokal.',
-                ], 400);
+        // Load existing settings first so partial payloads never wipe other sections
+        $existingRow = DB::table('system_settings')->where('key', 'app_settings')->first(['value']);
+        $existingDecoded = ($existingRow && !empty($existingRow->value))
+            ? json_decode((string) $existingRow->value, true)
+            : [];
+        $previous = SecurityPolicyService::mergeSystemSettings(is_array($existingDecoded) ? $existingDecoded : []);
+        $prevSupport = SecurityPolicyService::loadProviderSupportSettings($previous['providerSupport']);
+        $previous['providerSupport'] = [
+            'whatsappEnabled' => $prevSupport['whatsappEnabled'],
+            'whatsappNumber' => $prevSupport['whatsappNumber'],
+            'label' => $prevSupport['label'],
+            'defaultMessage' => $prevSupport['defaultMessage'],
+        ];
+
+        $incoming = $request->all();
+        $combined = [];
+        foreach (['anomalyThreshold', 'locationPolicy', 'notifications', 'backupInfo', 'providerSupport'] as $section) {
+            $combined[$section] = array_merge(
+                $previous[$section],
+                is_array($incoming[$section] ?? null) ? $incoming[$section] : []
+            );
+        }
+
+        $merged = SecurityPolicyService::mergeSystemSettings($combined);
+
+        if (!empty($merged['notifications']['whatsappEnabled'])) {
+            $gwUrl = trim((string) ($merged['notifications']['whatsappGatewayUrl'] ?? ''));
+            if ($gwUrl !== '') {
+                $urlCheck = SecurityHardeningService::validatePublicWebhookUrl($gwUrl);
+                if (!$urlCheck['valid']) {
+                    return response()->json([
+                        'success' => false,
+                        'error' => 'URL WhatsApp Gateway tidak valid atau mengarah ke jaringan lokal.',
+                    ], 400);
+                }
             }
         }
 
-        $updatedAt = RbacService::formatIndonesianTimestamp();
-        DB::table('system_settings')->updateOrInsert(
-            ['key' => 'app_settings'],
-            ['value' => json_encode($merged), 'updatedAt' => $updatedAt]
-        );
-        Cache::forget(SecurityPolicyService::SETTINGS_CACHE_KEY);
+        $supportEnabled = filter_var($merged['providerSupport']['whatsappEnabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $supportRawNumber = SecurityHardeningService::sanitizeStringInput((string) ($merged['providerSupport']['whatsappNumber'] ?? ''), 40);
+        $waCheck = SecurityPolicyService::validateIndonesianWhatsappNumber($supportRawNumber);
 
+        if ($supportEnabled && !$waCheck['valid']) {
+            return response()->json([
+                'success' => false,
+                'field' => 'providerSupport.whatsappNumber',
+                'error' => $supportRawNumber === ''
+                    ? 'Nomor WhatsApp penyedia layanan wajib diisi saat fitur Bantuan WhatsApp diaktifkan (contoh: +628952175677 atau 08952175677).'
+                    : ($waCheck['error'] ?? 'Format nomor WhatsApp Indonesia tidak valid.'),
+            ], 422);
+        }
+
+        if (!$supportEnabled && $supportRawNumber !== '' && !$waCheck['valid']) {
+            return response()->json([
+                'success' => false,
+                'field' => 'providerSupport.whatsappNumber',
+                'error' => $waCheck['error'] ?? 'Format nomor WhatsApp Indonesia tidak valid.',
+            ], 422);
+        }
+
+        $supportNormalized = $waCheck['valid'] ? $waCheck['normalized'] : '';
+        $supportFormatted = $waCheck['valid'] ? $waCheck['formatted'] : '';
+
+        $merged['providerSupport'] = [
+            'whatsappEnabled' => $supportEnabled,
+            'whatsappNumber' => $supportFormatted,
+            'label' => SecurityHardeningService::sanitizeStringInput((string) ($merged['providerSupport']['label'] ?? ''), 40),
+            'defaultMessage' => SecurityHardeningService::sanitizeStringInput((string) ($merged['providerSupport']['defaultMessage'] ?? ''), 300) ?: 'Halo Tim Layanan, saya membutuhkan bantuan terkait dashboard.',
+        ];
+
+        $updatedAt = RbacService::formatIndonesianTimestamp();
         $authUser = $this->authUser($request);
+
+        try {
+            DB::transaction(function () use ($merged, $updatedAt, $authUser): void {
+                DB::table('system_settings')->updateOrInsert(
+                    ['key' => 'app_settings'],
+                    ['value' => json_encode($merged, JSON_UNESCAPED_UNICODE), 'updatedAt' => $updatedAt]
+                );
+                SecurityPolicyService::saveProviderSupportSettings(
+                    $merged['providerSupport'],
+                    (string) ($authUser['name'] ?? 'Super Admin'),
+                    $updatedAt
+                );
+            });
+            Cache::forget(SecurityPolicyService::SETTINGS_CACHE_KEY);
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json([
+                'success' => false,
+                'error' => 'Gagal menyimpan pengaturan ke database. Silakan coba lagi atau periksa koneksi database.',
+            ], 500);
+        }
+
+        $auditChanges = [];
+        $oldAnom = "{$previous['anomalyThreshold']['warningMaxScans']}x Waspada, >={$previous['anomalyThreshold']['suspiciousMinScans']}x Palsu";
+        $newAnom = "{$merged['anomalyThreshold']['warningMaxScans']}x Waspada, >={$merged['anomalyThreshold']['suspiciousMinScans']}x Palsu";
+        if ($oldAnom !== $newAnom) {
+            $auditChanges[] = ['field' => 'Ambang Batas Anomali', 'old' => $oldAnom, 'new' => $newAnom];
+        }
+        if ($previous['locationPolicy']['mode'] !== $merged['locationPolicy']['mode']) {
+            $auditChanges[] = [
+                'field' => 'Mode Telemetri GPS',
+                'old' => (string) $previous['locationPolicy']['mode'],
+                'new' => (string) $merged['locationPolicy']['mode'],
+            ];
+        }
+        $oldSupportLabel = !empty($previous['providerSupport']['whatsappEnabled'])
+            ? ('Aktif (' . ($previous['providerSupport']['whatsappNumber'] ?: '-') . ')')
+            : 'Nonaktif';
+        $newSupportLabel = $supportEnabled ? "Aktif (+{$supportNormalized})" : 'Nonaktif';
+        if (
+            $oldSupportLabel !== $newSupportLabel ||
+            $previous['providerSupport']['whatsappNumber'] !== $merged['providerSupport']['whatsappNumber'] ||
+            $previous['providerSupport']['label'] !== $merged['providerSupport']['label']
+        ) {
+            $auditChanges[] = [
+                'field' => 'Bantuan WhatsApp Klien',
+                'old' => $oldSupportLabel,
+                'new' => $newSupportLabel,
+            ];
+        }
+        if (empty($auditChanges)) {
+            $auditChanges[] = [
+                'field' => 'Pengaturan Sistem',
+                'old' => 'Konfigurasi Sebelumnya',
+                'new' => 'Diperbarui',
+            ];
+        }
+
         try {
             DB::table('audit_logs')->insert([
                 'id' => RbacService::nextAuditLogId(),
@@ -64,18 +199,7 @@ class SettingsController extends Controller
                 'timestamp' => $updatedAt,
                 'user' => $authUser['name'],
                 'reason' => 'Pembaruan Kebijakan Keamanan & Pengaturan Sistem',
-                'changes' => json_encode([
-                    [
-                        'field' => 'Ambang Batas Anomali',
-                        'old' => 'Versi Sebelumnya',
-                        'new' => "{$merged['anomalyThreshold']['warningMaxScans']}x Waspada, >={$merged['anomalyThreshold']['suspiciousMinScans']}x Palsu",
-                    ],
-                    [
-                        'field' => 'Mode Telemetri GPS',
-                        'old' => 'Versi Sebelumnya',
-                        'new' => $merged['locationPolicy']['mode'],
-                    ],
-                ]),
+                'changes' => json_encode($auditChanges, JSON_UNESCAPED_UNICODE),
             ]);
         } catch (\Throwable) {
         }
@@ -156,6 +280,9 @@ class SettingsController extends Controller
         $passwordResetRequests = DB::table('password_reset_requests')->get()->map(fn ($r) => (array) $r)->all();
         $readNotifications = DB::table('read_notifications')->get()->map(fn ($r) => (array) $r)->all();
         $systemSettings = DB::table('system_settings')->get()->map(fn ($r) => (array) $r)->all();
+        $providerSupportSettings = \Illuminate\Support\Facades\Schema::hasTable('provider_support_settings')
+            ? DB::table('provider_support_settings')->get()->map(fn ($r) => (array) $r)->all()
+            : [];
         $trashItems = \Illuminate\Support\Facades\Schema::hasTable('trash_items')
             ? DB::table('trash_items')->get()->map(fn ($r) => (array) $r)->all()
             : [];
@@ -232,6 +359,7 @@ class SettingsController extends Controller
                 $insertBlocks('read_notifications', ['userId', 'notificationId', 'readAt'], $readNotifications),
                 $insertBlocks('categories', ['id', 'name', 'parentId', 'level', 'createdAt', 'specSchema'], $categories),
                 $insertBlocks('system_settings', ['key', 'value', 'updatedAt'], $systemSettings),
+                $insertBlocks('provider_support_settings', ['id', 'whatsappEnabled', 'whatsappNumber', 'normalizedWhatsappNumber', 'label', 'defaultMessage', 'updatedBy', 'updatedAt'], $providerSupportSettings),
                 $insertBlocks('trash_items', ['id', 'entityType', 'entityId', 'title', 'subtitle', 'brandName', 'brandId', 'deletedById', 'deletedByName', 'deletedAt', 'deletedAtTs', 'expiresAtTs', 'itemCount', 'payload'], $trashItems),
                 "SET FOREIGN_KEY_CHECKS = 1;",
             ]);
@@ -279,6 +407,7 @@ class SettingsController extends Controller
                 'passwordResetRequests' => $passwordResetRequests,
                 'readNotifications' => $readNotifications,
                 'trashItems' => $trashItems,
+                'providerSupportSettings' => $providerSupportSettings,
                 'systemSettings' => array_values(array_filter(
                     $systemSettings,
                     static fn ($s) => in_array((string) ($s['key'] ?? ''), [
@@ -582,6 +711,26 @@ class SettingsController extends Controller
                     ['key' => 'app_settings'],
                     ['value' => json_encode($safeSettings), 'updatedAt' => $now]
                 );
+                SecurityPolicyService::saveProviderSupportSettings($safeSettings['providerSupport'], 'Restore', $now);
+            }
+
+            if (is_array($data['providerSupportSettings'] ?? null) && \Illuminate\Support\Facades\Schema::hasTable('provider_support_settings')) {
+                $firstRow = $data['providerSupportSettings'][0] ?? null;
+                if (is_array($firstRow)) {
+                    $restoredSupport = SecurityPolicyService::mergeSystemSettings([
+                        'providerSupport' => [
+                            'whatsappEnabled' => !empty($firstRow['whatsappEnabled']),
+                            'whatsappNumber' => (string) ($firstRow['whatsappNumber'] ?? ''),
+                            'label' => (string) ($firstRow['label'] ?? ''),
+                            'defaultMessage' => (string) ($firstRow['defaultMessage'] ?? ''),
+                        ],
+                    ])['providerSupport'];
+                    SecurityPolicyService::saveProviderSupportSettings(
+                        $restoredSupport,
+                        isset($firstRow['updatedBy']) ? (string) $firstRow['updatedBy'] : null,
+                        (string) ($firstRow['updatedAt'] ?? $now)
+                    );
+                }
             }
         });
 

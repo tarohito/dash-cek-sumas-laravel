@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Settings,
   Shield,
@@ -7,11 +7,21 @@ import {
   Database,
   ChevronUp,
   ChevronDown,
-  X
+  X,
+  AlertCircle,
+  CheckCircle2,
 } from 'lucide-react';
 
 import { CustomCheckbox } from './CustomCheckbox';
 import { ModalButton, ModalCloseButton } from './AppModal';
+import {
+  WhatsAppBrandIcon,
+  buildWhatsAppSupportUrl,
+  extractIndonesianLocalDigits,
+  normalizeWhatsappNumberClient,
+  parseIndonesianWhatsappNumber,
+  type SupportContactConfig,
+} from './FloatingWhatsAppButton';
 import { apiFetch } from '../utils/authSession';
 
 interface NumberInputProps {
@@ -134,11 +144,19 @@ interface BackupInfoSettings {
   retentionDays: number;
 }
 
+interface ProviderSupportSettings {
+  whatsappEnabled: boolean;
+  whatsappNumber: string;
+  label: string;
+  defaultMessage: string;
+}
+
 interface SystemSettings {
   anomalyThreshold: AnomalyThresholdSettings;
   locationPolicy: LocationPolicySettings;
   notifications: NotificationSettings;
   backupInfo: BackupInfoSettings;
+  providerSupport: ProviderSupportSettings;
   updatedAt?: string;
 }
 
@@ -177,24 +195,90 @@ const DEFAULT_SETTINGS: SystemSettings = {
     autoBackupDaily: true,
     retentionDays: 30,
   },
+  providerSupport: {
+    whatsappEnabled: false,
+    whatsappNumber: '',
+    label: 'Hubungi Bantuan',
+    defaultMessage: 'Halo Tim Layanan, saya membutuhkan bantuan terkait dashboard.',
+  },
+};
+
+const normalizeSettingsPayload = (data: any): SystemSettings => {
+  const anom = data?.anomalyThreshold || {};
+  const loc = data?.locationPolicy || {};
+  const notif = data?.notifications || {};
+  const backup = data?.backupInfo || {};
+  const support = data?.providerSupport || {};
+
+  return {
+    anomalyThreshold: {
+      validMaxScans: Number(anom.validMaxScans ?? DEFAULT_SETTINGS.anomalyThreshold.validMaxScans),
+      warningMaxScans: Number(anom.warningMaxScans ?? DEFAULT_SETTINGS.anomalyThreshold.warningMaxScans),
+      suspiciousMinScans: Number(anom.suspiciousMinScans ?? DEFAULT_SETTINGS.anomalyThreshold.suspiciousMinScans),
+      cooldownSeconds: Number(anom.cooldownSeconds ?? DEFAULT_SETTINGS.anomalyThreshold.cooldownSeconds),
+      enableImpossibleTravel: Boolean(anom.enableImpossibleTravel ?? DEFAULT_SETTINGS.anomalyThreshold.enableImpossibleTravel),
+      maxVelocityKmh: Number(anom.maxVelocityKmh ?? DEFAULT_SETTINGS.anomalyThreshold.maxVelocityKmh),
+      consecutiveFailureAlert: Number(anom.consecutiveFailureAlert ?? DEFAULT_SETTINGS.anomalyThreshold.consecutiveFailureAlert),
+    },
+    locationPolicy: {
+      mode: (loc.mode === 'strict' || loc.mode === 'flexible' ? loc.mode : 'hybrid'),
+      requireGpsByDefault: Boolean(loc.requireGpsByDefault ?? DEFAULT_SETTINGS.locationPolicy.requireGpsByDefault),
+      enforceIndonesiaOnly: Boolean(loc.enforceIndonesiaOnly ?? DEFAULT_SETTINGS.locationPolicy.enforceIndonesiaOnly),
+      maxAccuracyMeters: Number(loc.maxAccuracyMeters ?? DEFAULT_SETTINGS.locationPolicy.maxAccuracyMeters),
+      detectMockLocation: Boolean(loc.detectMockLocation ?? DEFAULT_SETTINGS.locationPolicy.detectMockLocation),
+    },
+    notifications: {
+      emailEnabled: Boolean(notif.emailEnabled ?? DEFAULT_SETTINGS.notifications.emailEnabled),
+      emailRecipients: String(notif.emailRecipients ?? ''),
+      telegramEnabled: Boolean(notif.telegramEnabled ?? DEFAULT_SETTINGS.notifications.telegramEnabled),
+      telegramBotToken: String(notif.telegramBotToken ?? ''),
+      telegramChatId: String(notif.telegramChatId ?? ''),
+      whatsappEnabled: Boolean(notif.whatsappEnabled ?? DEFAULT_SETTINGS.notifications.whatsappEnabled),
+      whatsappNumber: String(notif.whatsappNumber ?? ''),
+      whatsappGatewayUrl: String(notif.whatsappGatewayUrl ?? DEFAULT_SETTINGS.notifications.whatsappGatewayUrl),
+      triggerOnSuspicious: Boolean(notif.triggerOnSuspicious ?? DEFAULT_SETTINGS.notifications.triggerOnSuspicious),
+      triggerOnImpossibleTravel: Boolean(notif.triggerOnImpossibleTravel ?? DEFAULT_SETTINGS.notifications.triggerOnImpossibleTravel),
+      throttleMinutes: Number(notif.throttleMinutes ?? DEFAULT_SETTINGS.notifications.throttleMinutes),
+    },
+    backupInfo: {
+      lastBackupDate: String(backup.lastBackupDate ?? DEFAULT_SETTINGS.backupInfo.lastBackupDate),
+      autoBackupDaily: Boolean(backup.autoBackupDaily ?? DEFAULT_SETTINGS.backupInfo.autoBackupDaily),
+      retentionDays: Number(backup.retentionDays ?? DEFAULT_SETTINGS.backupInfo.retentionDays),
+    },
+    providerSupport: {
+      whatsappEnabled: Boolean(support.whatsappEnabled ?? DEFAULT_SETTINGS.providerSupport.whatsappEnabled),
+      whatsappNumber: String(support.whatsappNumber ?? ''),
+      label: String(support.label ?? DEFAULT_SETTINGS.providerSupport.label),
+      defaultMessage: String(support.defaultMessage ?? DEFAULT_SETTINGS.providerSupport.defaultMessage),
+    },
+    updatedAt: data?.updatedAt ? String(data.updatedAt) : undefined,
+  };
 };
 
 interface SettingsManagerProps {
   onAlert?: (title: string, message: string, type?: 'success' | 'error' | 'info') => void;
   isSuperAdmin?: boolean;
   currentUser?: { id: string; name: string; role?: string } | null;
+  onSupportContactUpdated?: (contact: SupportContactConfig) => void;
 }
 
 export const SettingsManager: React.FC<SettingsManagerProps> = ({
   onAlert,
   isSuperAdmin = true,
   currentUser,
+  onSupportContactUpdated,
 }) => {
   const canManage = Boolean(isSuperAdmin);
-  const [activeTab, setActiveTab] = useState<'anomaly' | 'location' | 'notifications' | 'backup'>('anomaly');
+  const [activeTab, setActiveTab] = useState<'anomaly' | 'location' | 'notifications' | 'support' | 'backup'>('anomaly');
   const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
+  const [isLoadingSettings, setIsLoadingSettings] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [hasChanges, setHasChanges] = useState<boolean>(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [whatsappFieldError, setWhatsappFieldError] = useState<string | null>(null);
+  const [whatsappAutoFixNote, setWhatsappAutoFixNote] = useState<string | null>(null);
+  const whatsappInputRef = useRef<HTMLInputElement | null>(null);
   const [testingChannel, setTestingChannel] = useState<string | null>(null);
   const [backupFormat, setBackupFormat] = useState<'mysql' | 'sqlite' | 'json'>('mysql');
   const [isDownloadingBackup, setIsDownloadingBackup] = useState<boolean>(false);
@@ -210,32 +294,42 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
   const [isRestoring, setIsRestoring] = useState<boolean>(false);
   const [isRestoreModalOpen, setIsRestoreModalOpen] = useState<boolean>(false);
 
-  useEffect(() => {
-    let isMounted = true;
-    apiFetch('/api/settings')
-      .then((res) => res.json())
-      .then((data) => {
-        if (!isMounted) return;
-        if (data && typeof data === 'object') {
-          setSettings({
-            anomalyThreshold: { ...DEFAULT_SETTINGS.anomalyThreshold, ...(data.anomalyThreshold || {}) },
-            locationPolicy: { ...DEFAULT_SETTINGS.locationPolicy, ...(data.locationPolicy || {}) },
-            notifications: { ...DEFAULT_SETTINGS.notifications, ...(data.notifications || {}) },
-            backupInfo: { ...DEFAULT_SETTINGS.backupInfo, ...(data.backupInfo || {}) },
-            updatedAt: data.updatedAt,
-          });
-        }
-      })
-      .catch((err) => {
-        console.error('Gagal memuat pengaturan:', err);
-      });
-
-    return () => {
-      isMounted = false;
-    };
+  const loadSettingsFromServer = useCallback(async () => {
+    setIsLoadingSettings(true);
+    setLoadError(null);
+    try {
+      const res = await apiFetch('/api/settings');
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const msg =
+          data?.error ||
+          (res.status === 401
+            ? 'Sesi login berakhir. Silakan muat ulang halaman dan masuk kembali.'
+            : res.status === 403
+              ? 'Akun Anda tidak memiliki akses untuk melihat pengaturan sistem.'
+              : `Gagal memuat pengaturan dari server (HTTP ${res.status}).`);
+        throw new Error(msg);
+      }
+      if (data && typeof data === 'object') {
+        setSettings(normalizeSettingsPayload(data));
+      }
+    } catch (err: any) {
+      const msg =
+        err?.name === 'TypeError'
+          ? 'Tidak dapat terhubung ke server. Periksa koneksi jaringan lalu coba muat ulang.'
+          : err?.message || 'Gagal memuat pengaturan sistem.';
+      setLoadError(msg);
+      console.error('Gagal memuat pengaturan:', err);
+    } finally {
+      setIsLoadingSettings(false);
+    }
   }, []);
 
-  type SettingsSection = 'anomalyThreshold' | 'locationPolicy' | 'notifications' | 'backupInfo';
+  useEffect(() => {
+    loadSettingsFromServer();
+  }, [loadSettingsFromServer]);
+
+  type SettingsSection = 'anomalyThreshold' | 'locationPolicy' | 'notifications' | 'backupInfo' | 'providerSupport';
 
   const handleUpdate = <K extends SettingsSection>(
     section: K,
@@ -250,32 +344,136 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
       },
     }));
     setHasChanges(true);
+    setSaveError(null);
+    if (section === 'providerSupport') {
+      setWhatsappFieldError(null);
+    }
+  };
+
+  const handleIndonesianWhatsappChange = (rawInput: string) => {
+    if (!canManage) return;
+    const trimmed = rawInput.trim();
+    if (!trimmed) {
+      setWhatsappAutoFixNote(null);
+      handleUpdate('providerSupport', { whatsappNumber: '' });
+      return;
+    }
+
+    const { localDigits, autoCorrected } = extractIndonesianLocalDigits(trimmed);
+    const nextStored = localDigits ? `+62${localDigits}` : '';
+
+    if (autoCorrected) {
+      setWhatsappAutoFixNote('Format otomatis disesuaikan ke +62.');
+    } else {
+      setWhatsappAutoFixNote(null);
+    }
+
+    handleUpdate('providerSupport', { whatsappNumber: nextStored });
   };
 
   const handleSaveSettings = async () => {
-    if (!canManage) return;
+    if (!canManage || isSaving) return;
+    setSaveError(null);
+    setWhatsappFieldError(null);
+
+    const rawWa = (settings.providerSupport.whatsappNumber || '').trim();
+    const waCheck = parseIndonesianWhatsappNumber(rawWa);
+    if (settings.providerSupport.whatsappEnabled && !waCheck.valid) {
+      const msg =
+        rawWa === ''
+          ? 'Nomor WhatsApp wajib diisi saat fitur Bantuan WhatsApp diaktifkan (contoh: 08952175677 atau +628952175677).'
+          : waCheck.error || 'Format nomor WhatsApp Indonesia tidak valid.';
+      setWhatsappFieldError(msg);
+      setSaveError(msg);
+      setActiveTab('support');
+      setTimeout(() => whatsappInputRef.current?.focus(), 60);
+      if (onAlert) {
+        onAlert('Periksa Nomor WhatsApp', msg, 'error');
+      }
+      return;
+    }
+
+    if (!settings.providerSupport.whatsappEnabled && rawWa !== '' && !waCheck.valid) {
+      const msg = waCheck.error || 'Format nomor WhatsApp Indonesia tidak valid.';
+      setWhatsappFieldError(msg);
+      setSaveError(msg);
+      setActiveTab('support');
+      setTimeout(() => whatsappInputRef.current?.focus(), 60);
+      if (onAlert) {
+        onAlert('Periksa Nomor WhatsApp', msg, 'error');
+      }
+      return;
+    }
+
+    const payloadToSave: SystemSettings = {
+      ...settings,
+      providerSupport: {
+        ...settings.providerSupport,
+        whatsappNumber: waCheck.valid ? waCheck.formatted : '',
+      },
+    };
+
     setIsSaving(true);
     try {
       const res = await apiFetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(settings),
+        body: JSON.stringify(payloadToSave),
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
         setHasChanges(false);
-        if (data.settings?.updatedAt) {
-          setSettings((prev) => ({ ...prev, updatedAt: data.settings.updatedAt }));
+        setSaveError(null);
+        setWhatsappFieldError(null);
+        setWhatsappAutoFixNote(null);
+        const normalizedSaved = data.settings ? normalizeSettingsPayload(data.settings) : payloadToSave;
+        setSettings(normalizedSaved);
+        const savedSupport = normalizedSaved.providerSupport;
+        if (onSupportContactUpdated && savedSupport) {
+          const normalized = normalizeWhatsappNumberClient(savedSupport.whatsappNumber);
+          onSupportContactUpdated({
+            enabled: Boolean(savedSupport.whatsappEnabled) && normalized !== '',
+            whatsappNumber: normalized,
+            displayNumber: savedSupport.whatsappNumber || '',
+            label: (savedSupport.label || '').trim(),
+            defaultMessage:
+              (savedSupport.defaultMessage || '').trim() ||
+              DEFAULT_SETTINGS.providerSupport.defaultMessage,
+          });
         }
         if (onAlert) {
           onAlert('Pengaturan Disimpan', 'Konfigurasi sistem berhasil diperbarui.', 'success');
         }
       } else {
-        throw new Error(data.error || 'Gagal menyimpan pengaturan');
+        let friendlyError = data?.error;
+        if (!friendlyError) {
+          if (res.status === 401) {
+            friendlyError = 'Sesi login Anda telah berakhir. Silakan masuk kembali.';
+          } else if (res.status === 403) {
+            friendlyError = 'Anda tidak memiliki izin atau token keamanan perlu diperbarui. Muat ulang halaman lalu coba lagi.';
+          } else if (res.status === 422) {
+            friendlyError = 'Data pengaturan belum valid. Periksa kembali isian yang ditandai.';
+          } else if (res.status === 429) {
+            friendlyError = 'Terlalu banyak permintaan penyimpanan dalam waktu singkat. Tunggu beberapa detik lalu coba lagi.';
+          } else {
+            friendlyError = `Server gagal memproses pengaturan (kode ${res.status}). Silakan coba lagi.`;
+          }
+        }
+        if (data?.field === 'providerSupport.whatsappNumber') {
+          setWhatsappFieldError(friendlyError);
+          setActiveTab('support');
+          setTimeout(() => whatsappInputRef.current?.focus(), 60);
+        }
+        throw new Error(friendlyError);
       }
     } catch (err: any) {
+      const msg =
+        err?.name === 'TypeError'
+          ? 'Gagal terhubung ke server. Periksa apakah server sedang berjalan dan koneksi internet stabil.'
+          : err?.message || 'Terjadi kesalahan sistem saat menyimpan pengaturan.';
+      setSaveError(msg);
       if (onAlert) {
-        onAlert('Gagal Menyimpan', err.message || 'Terjadi kesalahan sistem.', 'error');
+        onAlert('Gagal Menyimpan', msg, 'error');
       }
     } finally {
       setIsSaving(false);
@@ -475,6 +673,40 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
           </div>
         </div>
 
+        {loadError && (
+          <div className="rounded-2xl border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/35 px-4 py-3 text-xs sm:text-sm text-amber-800 dark:text-amber-300 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle size={16} className="shrink-0" />
+              <span className="font-medium leading-relaxed">{loadError}</span>
+            </div>
+            <button
+              type="button"
+              disabled={isLoadingSettings}
+              onClick={loadSettingsFromServer}
+              className="h-8 px-3.5 rounded-full border border-amber-300 dark:border-amber-700 bg-white dark:bg-zinc-900 hover:bg-amber-100/60 dark:hover:bg-amber-900/40 text-amber-800 dark:text-amber-200 text-xs font-semibold cursor-pointer shrink-0 transition-colors"
+            >
+              {isLoadingSettings ? 'Memuat...' : 'Muat Ulang'}
+            </button>
+          </div>
+        )}
+
+        {saveError && (
+          <div className="rounded-2xl border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/35 px-4 py-3 text-xs sm:text-sm text-rose-700 dark:text-rose-300 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle size={16} className="shrink-0" />
+              <span className="font-medium leading-relaxed">{saveError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSaveError(null)}
+              aria-label="Tutup pesan error"
+              className="text-rose-500 hover:text-rose-700 dark:hover:text-rose-200 cursor-pointer shrink-0"
+            >
+              <X size={15} />
+            </button>
+          </div>
+        )}
+
         {/* UNIFIED SETTINGS CARD: TAB HEADER SEAMLESSLY COMBINED WITH CONTENT BODY */}
         <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl overflow-hidden">
           
@@ -518,6 +750,19 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
               >
                 <Bell size={15} />
                 <span>Peringatan Instan</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('support')}
+                className={`h-full px-3 sm:px-4 text-xs sm:text-sm font-semibold transition-all cursor-pointer whitespace-nowrap flex items-center gap-2 border-b-2 ${
+                  activeTab === 'support'
+                    ? 'border-[#c28e62] text-[#c28e62] font-bold'
+                    : 'border-transparent text-slate-500 dark:text-zinc-400 hover:text-slate-800 dark:hover:text-zinc-200 hover:border-slate-300 dark:hover:border-zinc-700'
+                }`}
+              >
+                <WhatsAppBrandIcon size={15} />
+                <span>Bantuan WhatsApp</span>
               </button>
 
               <button
@@ -966,7 +1211,208 @@ export const SettingsManager: React.FC<SettingsManagerProps> = ({
               </div>
             )}
 
-            {/* 4. PENCADANGAN DATA */}
+            {/* 4. BANTUAN WHATSAPP PENYEDIA LAYANAN */}
+            {activeTab === 'support' && (() => {
+              const support = settings.providerSupport;
+              const waParsed = parseIndonesianWhatsappNumber(support.whatsappNumber);
+              const { localDigits } = extractIndonesianLocalDigits(support.whatsappNumber);
+              const normalizedNumber = waParsed.valid ? waParsed.normalized : '';
+              const previewUrl = buildWhatsAppSupportUrl({
+                whatsappNumber: support.whatsappNumber,
+                defaultMessage: support.defaultMessage,
+                userName: currentUser?.name || 'Admin Brand',
+                brandName: 'Nama Brand Klien',
+              });
+              const buttonLabel = (support.label || '').trim();
+              const isReady = support.whatsappEnabled && Boolean(normalizedNumber);
+              const inlineError =
+                whatsappFieldError ||
+                (localDigits.length > 0 && !waParsed.valid ? waParsed.error : null);
+
+              return (
+                <div className="divide-y divide-slate-100 dark:divide-zinc-800">
+                  {/* Bagian 1: Aktivasi & Nomor WhatsApp (Format +62 Indonesia Otomatis) */}
+                  <div className="py-4 first:pt-0 space-y-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <span className="font-semibold text-sm text-slate-800 dark:text-zinc-100 block">
+                          Tombol Bantuan WhatsApp
+                        </span>
+                        <span className="text-xs text-slate-500 dark:text-zinc-400">
+                          Tampilkan tombol bantuan WhatsApp di pojok kanan bawah dashboard Admin Brand.
+                        </span>
+                      </div>
+                      <CustomCheckbox
+                        disabled={!canManage}
+                        checked={support.whatsappEnabled}
+                        onChange={(val) =>
+                          handleUpdate('providerSupport', { whatsappEnabled: val })
+                        }
+                      />
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <div
+                        className={`flex-1 h-10 rounded-full bg-white dark:bg-zinc-800 border flex items-center overflow-hidden transition-all focus-within:ring-2 ${
+                          inlineError
+                            ? 'border-rose-400 dark:border-rose-500 focus-within:border-rose-500 focus-within:ring-rose-500/20'
+                            : 'border-slate-200 dark:border-zinc-700 focus-within:border-[#c28e62] focus-within:ring-[#c28e62]/20'
+                        } ${!canManage ? 'opacity-50' : ''}`}
+                      >
+                        <span className="h-full px-3.5 sm:px-4 bg-slate-50 dark:bg-zinc-900/80 border-r border-slate-200 dark:border-zinc-700 text-xs sm:text-sm font-mono font-bold text-slate-600 dark:text-zinc-300 inline-flex items-center select-none shrink-0">
+                          +62
+                        </span>
+                        <input
+                          ref={whatsappInputRef}
+                          type="tel"
+                          inputMode="numeric"
+                          disabled={!canManage}
+                          value={localDigits}
+                          onChange={(e) => handleIndonesianWhatsappChange(e.target.value)}
+                          onPaste={(e) => {
+                            e.preventDefault();
+                            const pasted = e.clipboardData.getData('text');
+                            handleIndonesianWhatsappChange(pasted);
+                          }}
+                          placeholder="81234567890"
+                          className="flex-1 h-full px-3.5 sm:px-4 bg-transparent text-xs sm:text-sm font-mono text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 disabled:cursor-not-allowed focus:outline-none min-w-0"
+                        />
+                        {localDigits && canManage && (
+                          <button
+                            type="button"
+                            onClick={() => handleIndonesianWhatsappChange('')}
+                            aria-label="Hapus nomor WhatsApp"
+                            className="mr-2.5 w-6 h-6 rounded-full inline-flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-700 transition-colors cursor-pointer shrink-0"
+                          >
+                            <X size={13} />
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!previewUrl}
+                        onClick={() => {
+                          if (previewUrl) {
+                            window.open(previewUrl, '_blank', 'noopener,noreferrer');
+                          }
+                        }}
+                        className="h-10 px-5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 disabled:opacity-50 disabled:cursor-not-allowed text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap shrink-0 active:scale-95"
+                      >
+                        Uji Coba
+                      </button>
+                    </div>
+
+                    <div className="text-[11px]">
+                      {inlineError ? (
+                        <div className="text-rose-600 dark:text-rose-400 font-medium flex items-center gap-1.5">
+                          <AlertCircle size={13} className="shrink-0" />
+                          <span>{inlineError}</span>
+                        </div>
+                      ) : normalizedNumber ? (
+                        <div className="text-emerald-600 dark:text-emerald-400 font-medium flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="inline-flex items-center gap-1">
+                            <CheckCircle2 size={13} className="shrink-0" />
+                            <span className="font-mono text-slate-600 dark:text-zinc-300">
+                              wa.me/{normalizedNumber}
+                            </span>
+                          </span>
+                          {whatsappAutoFixNote && (
+                            <span className="text-[#b07d53] dark:text-[#d4a379]">
+                              · {whatsappAutoFixNote}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="text-slate-400 dark:text-zinc-500">
+                          {whatsappAutoFixNote || 'Awalan 08 otomatis disesuaikan ke +62.'}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Bagian 2: Label Tombol */}
+                  <div className="py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <span className="font-semibold text-sm text-slate-800 dark:text-zinc-100 block">
+                        Label Tombol Floating
+                      </span>
+                      <span className="text-xs text-slate-500 dark:text-zinc-400">
+                        Kosongkan untuk menampilkan ikon bulat saja.
+                      </span>
+                    </div>
+                    <div className="w-full sm:w-72 shrink-0">
+                      <input
+                        type="text"
+                        maxLength={40}
+                        disabled={!canManage}
+                        value={support.label}
+                        onChange={(e) =>
+                          handleUpdate('providerSupport', { label: e.target.value })
+                        }
+                        placeholder="Hubungi Bantuan"
+                        className="w-full h-10 px-5 text-xs sm:text-sm bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 transition-all"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Bagian 3: Pesan Pembuka Otomatis */}
+                  <div className="py-5 space-y-3">
+                    <div>
+                      <span className="font-semibold text-sm text-slate-800 dark:text-zinc-100 block">
+                        Pesan Pembuka Otomatis
+                      </span>
+                      <span className="text-xs text-slate-500 dark:text-zinc-400">
+                        Pesan awal saat klien menekan tombol. Nama akun dan brand ditambahkan otomatis.
+                      </span>
+                    </div>
+                    <textarea
+                      rows={3}
+                      maxLength={300}
+                      disabled={!canManage}
+                      value={support.defaultMessage}
+                      onChange={(e) =>
+                        handleUpdate('providerSupport', { defaultMessage: e.target.value })
+                      }
+                      placeholder="Halo Tim Layanan, saya membutuhkan bantuan terkait dashboard."
+                      className="w-full px-5 py-3 text-xs sm:text-sm bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-2xl text-slate-800 dark:text-zinc-200 placeholder-slate-400 dark:placeholder-zinc-500 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus:border-[#c28e62] focus:ring-2 focus:ring-[#c28e62]/20 transition-all resize-none"
+                    />
+                  </div>
+
+                  {/* Bagian 4: Pratinjau Tampilan di Dashboard Klien */}
+                  <div className="pt-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="max-w-2xl space-y-0.5">
+                      <span className="font-semibold text-sm text-slate-800 dark:text-zinc-100 block">
+                        Pratinjau Floating Button
+                      </span>
+                      <span className="text-xs text-slate-500 dark:text-zinc-400 block">
+                        {isReady
+                          ? 'Tampil di pojok kanan bawah dashboard Admin Brand.'
+                          : 'Aktifkan centang dan isi nomor WhatsApp untuk menampilkan tombol.'}
+                      </span>
+                    </div>
+
+                    <div className="shrink-0">
+                      <div
+                        className={`relative inline-flex items-center justify-center rounded-full bg-[#25D366] text-white border border-white/25 text-xs sm:text-sm font-semibold tracking-tight select-none transition-all ${
+                          buttonLabel ? 'h-10 px-4 gap-2' : 'w-11 h-11'
+                        } ${isReady ? 'sumas-wa-float' : 'opacity-40'}`}
+                      >
+                        {isReady && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 rounded-full sumas-wa-ring"
+                          />
+                        )}
+                        <WhatsAppBrandIcon size={buttonLabel ? 18 : 21} className="shrink-0" />
+                        {buttonLabel && <span>{buttonLabel}</span>}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* 5. PENCADANGAN DATA */}
             {activeTab === 'backup' && (
               <div className="divide-y divide-slate-100 dark:divide-zinc-800">
                 {/* Bagian 1: Unduh Cadangan Database */}

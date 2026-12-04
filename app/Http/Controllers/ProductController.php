@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\MediaStorageService;
 use App\Services\RbacService;
 use App\Services\SecurityHardeningService;
 use App\Services\TrashService;
@@ -18,18 +19,43 @@ class ProductController extends Controller
         }
 
         $scope = $this->brandScope($request);
+        $isGlobal = !empty($scope['isGlobal']);
         $brandRows = DB::table('brands')->select(['id', 'name'])->get();
         $activeBrandIdSet = [];
         $activeBrandNameSet = [];
+        $allowedBrandIds = [];
+        $allowedBrandNames = [];
         foreach ($brandRows as $br) {
             $activeBrandIdSet[(string) $br->id] = true;
-            $lowerName = strtolower(trim((string) $br->name));
+            $exactName = trim((string) $br->name);
+            $lowerName = strtolower($exactName);
             if ($lowerName !== '') {
                 $activeBrandNameSet[$lowerName] = true;
             }
+            if ($isGlobal || RbacService::canScopeAccessBrand($scope, $exactName, $br->id ?? null)) {
+                $allowedBrandIds[] = (string) $br->id;
+                if ($exactName !== '') {
+                    $allowedBrandNames[] = $exactName;
+                }
+            }
         }
 
-        $rows = DB::table('products')->orderBy('brandName')->orderBy('sku')->get();
+        if (!$isGlobal && empty($allowedBrandIds) && empty($allowedBrandNames)) {
+            return response()->json([]);
+        }
+
+        $query = DB::table('products')->orderBy('brandName')->orderBy('sku');
+        if (!$isGlobal) {
+            $query->where(function ($q) use ($allowedBrandIds, $allowedBrandNames) {
+                if (!empty($allowedBrandIds)) {
+                    $q->whereIn('brandId', $allowedBrandIds);
+                }
+                if (!empty($allowedBrandNames)) {
+                    $q->orWhereIn('brandName', $allowedBrandNames);
+                }
+            });
+        }
+        $rows = $query->get();
 
         $result = [];
         foreach ($rows as $rowObj) {
@@ -265,6 +291,7 @@ class ProductController extends Controller
         if (!$imgCheck['valid']) {
             return response()->json(['error' => $imgCheck['error'] ?? 'Format gambar produk tidak valid.'], 400);
         }
+        $storedImage = MediaStorageService::storeIfDataUri($imgCheck['value'], 'products');
 
         $cleanId = SecurityHardeningService::sanitizeStringInput($p['id'] ?? '', 80)
             ?: ('prod-' . (int) round(microtime(true) * 1000) . '-' . bin2hex(random_bytes(3)));
@@ -285,7 +312,7 @@ class ProductController extends Controller
             'isB2B' => $isB2B,
             'description' => $cleanDesc,
             'createdAt' => $createdAt,
-            'image' => $imgCheck['value'],
+            'image' => $storedImage,
         ]);
 
         return response()->json([
@@ -298,7 +325,7 @@ class ProductController extends Controller
             'description' => $cleanDesc,
             'createdAt' => $createdAt,
             'isB2B' => (bool) $isB2B,
-            'image' => $imgCheck['value'],
+            'image' => $storedImage,
         ]);
     }
 
@@ -337,7 +364,7 @@ class ProductController extends Controller
             if (!$imgCheck['valid']) {
                 return response()->json(['error' => $imgCheck['error'] ?? 'Format gambar produk tidak valid.'], 400);
             }
-            $nextImage = $imgCheck['value'];
+            $nextImage = MediaStorageService::storeIfDataUri($imgCheck['value'], 'products');
         }
 
         $sku = array_key_exists('sku', $p) ? SecurityHardeningService::sanitizeStringInput($p['sku'], 200) : $existing->sku;

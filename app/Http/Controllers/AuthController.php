@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\NotificationService;
+use App\Services\MediaStorageService;
 use App\Services\RbacService;
 use App\Services\SecurityHardeningService;
 use App\Services\SessionAuthService;
@@ -372,7 +373,7 @@ class AuthController extends Controller
             if (!$avatarCheck['valid']) {
                 return response()->json(['success' => false, 'error' => $avatarCheck['error'] ?? 'Format foto profil tidak valid.'], 400);
             }
-            $nextAvatar = $avatarCheck['value'];
+            $nextAvatar = MediaStorageService::storeIfDataUri($avatarCheck['value'], 'avatars');
         }
 
         $nextPasswordHash = $existingRow->password;

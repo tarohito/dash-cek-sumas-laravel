@@ -52,7 +52,7 @@ import {
   type TagLayerType,
   type TagLayoutTemplate,
 } from '../utils/tagLayoutTemplate';
-import { type BatchItem, type TagItem } from '../utils/pdfGenerator';
+import { type BatchItem, type TagItem } from '../utils/qrHelper';
 import { TagStickerPreview } from './TagStickerPreview';
 import { CustomSelect } from './CustomSelect';
 import { CustomCheckbox } from './CustomCheckbox';

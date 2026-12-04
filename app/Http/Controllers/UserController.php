@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\NotificationService;
+use App\Services\MediaStorageService;
 use App\Services\RbacService;
 use App\Services\SecurityHardeningService;
 use App\Services\SessionAuthService;
@@ -78,6 +79,7 @@ class UserController extends Controller
         if (!$avatarCheck['valid']) {
             return response()->json(['error' => $avatarCheck['error'] ?? 'Format foto profil tidak valid.'], 400);
         }
+        $storedAvatar = MediaStorageService::storeIfDataUri($avatarCheck['value'], 'avatars');
 
         $hashedPassword = null;
         if (!empty($u['password']) && is_string($u['password']) && trim($u['password']) !== '') {
@@ -99,7 +101,7 @@ class UserController extends Controller
             'email' => $cleanEmail,
             'phone' => $cleanPhone,
             'role' => $requestedRole,
-            'avatar' => $avatarCheck['value'],
+            'avatar' => $storedAvatar,
             'status' => $safeStatus,
             'createdAt' => $createdAt,
             'password' => $hashedPassword,
@@ -198,7 +200,7 @@ class UserController extends Controller
             if (!$avatarCheck['valid']) {
                 return response()->json(['error' => $avatarCheck['error'] ?? 'Format foto profil tidak valid.'], 400);
             }
-            $nextAvatar = $avatarCheck['value'];
+            $nextAvatar = MediaStorageService::storeIfDataUri($avatarCheck['value'], 'avatars');
         }
 
         $hasNewPassword = isset($u['password']) && is_string($u['password']) && trim($u['password']) !== '';

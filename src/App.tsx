@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   LayoutDashboard, 
@@ -72,14 +72,7 @@ import {
   ExternalLink,
   Copy
 } from 'lucide-react';
-import QRCode from 'qrcode';
-import { ScanLocationMap } from './components/ScanLocationMap';
-import { ScanActivityChart } from './components/ScanActivityChart';
-import { ScanDetailModal } from './components/ScanDetailModal';
 import { CustomTooltipProvider } from './components/CustomTooltip';
-import { CategoryManager } from './components/CategoryManager';
-import { CreateSkuPage } from './components/CreateSkuPage';
-import { SettingsManager } from './components/SettingsManager';
 import { EditableAttributeSelect, type EditableAttributeMeta } from './components/EditableAttributeSelect';
 import { WarrantyAttributeSelect, type WarrantyAttributeMeta } from './components/WarrantyAttributeSelect';
 import { WarrantyCalendarPicker } from './components/WarrantyCalendarPicker';
@@ -93,15 +86,13 @@ import {
   type WarrantyAttributeOption,
   type WarrantyDurationUnit,
 } from './utils/warranty';
-import { TrashManager, type TrashCachePayload, type TrashEntityType } from './components/TrashManager';
+import type { TrashCachePayload, TrashEntityType } from './components/TrashManager';
 import { LoginPage } from './components/LoginPage';
 import { SplashScreen } from './components/SplashScreen';
-import { RolePermissionsPanel } from './components/RolePermissionsPanel';
-import { ProfileAccountPage, type ProfileUpdatePayload } from './components/ProfileAccountPage';
-import {
-  ResetPasswordPage,
-  type ResetPasswordUser,
-  type PasswordResetRequestContext,
+import type { ProfileUpdatePayload } from './components/ProfileAccountPage';
+import type {
+  ResetPasswordUser,
+  PasswordResetRequestContext,
 } from './components/ResetPasswordPage';
 import {
   NotificationPanel,
@@ -131,9 +122,7 @@ import {
   type RbacMatrix,
   type RoleName,
 } from './utils/rbac';
-import { generateCustomStickersPdf, generateTagsCsv, saveFileWithNativePicker } from './utils/pdfGenerator';
-import { TagLayoutStudioModal } from './components/TagLayoutStudioModal';
-import { TagStickerPreview } from './components/TagStickerPreview';
+import { createQrCodeDataUrl } from './utils/qrHelper';
 import {
   AppModal,
   MODAL_INPUT_CLASS,
@@ -145,6 +134,44 @@ import {
 } from './components/AppModal';
 import { TagActionModal } from './components/TagActionModal';
 import { TagGridTile } from './components/TagGridTile';
+import { FloatingWhatsAppButton, type SupportContactConfig } from './components/FloatingWhatsAppButton';
+
+const ScanLocationMap = lazy(() =>
+  import('./components/ScanLocationMap').then((m) => ({ default: m.ScanLocationMap }))
+);
+const ScanActivityChart = lazy(() =>
+  import('./components/ScanActivityChart').then((m) => ({ default: m.ScanActivityChart }))
+);
+const ScanDetailModal = lazy(() =>
+  import('./components/ScanDetailModal').then((m) => ({ default: m.ScanDetailModal }))
+);
+const CategoryManager = lazy(() =>
+  import('./components/CategoryManager').then((m) => ({ default: m.CategoryManager }))
+);
+const CreateSkuPage = lazy(() =>
+  import('./components/CreateSkuPage').then((m) => ({ default: m.CreateSkuPage }))
+);
+const SettingsManager = lazy(() =>
+  import('./components/SettingsManager').then((m) => ({ default: m.SettingsManager }))
+);
+const TrashManager = lazy(() =>
+  import('./components/TrashManager').then((m) => ({ default: m.TrashManager }))
+);
+const RolePermissionsPanel = lazy(() =>
+  import('./components/RolePermissionsPanel').then((m) => ({ default: m.RolePermissionsPanel }))
+);
+const ProfileAccountPage = lazy(() =>
+  import('./components/ProfileAccountPage').then((m) => ({ default: m.ProfileAccountPage }))
+);
+const ResetPasswordPage = lazy(() =>
+  import('./components/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage }))
+);
+const TagLayoutStudioModal = lazy(() =>
+  import('./components/TagLayoutStudioModal').then((m) => ({ default: m.TagLayoutStudioModal }))
+);
+const TagStickerPreview = lazy(() =>
+  import('./components/TagStickerPreview').then((m) => ({ default: m.TagStickerPreview }))
+);
 import {
   computeSheetGrid,
   getBuiltInTemplates,
@@ -1500,70 +1527,30 @@ export default function App() {
 
     syncTagLayouts(true);
 
-    // 1. Real-Time Server-Sent Events (SSE) via apiFetch (mendukung Cookie + Bearer Auth di iframe)
-    let sseAbortController: AbortController | null = null;
-    let sseReconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let sseRetryAttempt = 0;
+    // Sinkronisasi hemat-resource (jeda saat tab tidak aktif + throttle 15 detik saat ganti tab/focus)
+    // Menghindari loop reconnect SSE berulang karena PHP-FPM/artisan serve menutup stream secara langsung.
+    let lastSoftSyncAt = Date.now();
+    const MIN_SOFT_SYNC_GAP_MS = 15000;
 
-    const connectNotificationStream = async () => {
-      if (!isMounted) return;
-      sseAbortController?.abort();
-      const controller = new AbortController();
-      sseAbortController = controller;
+    const runThrottledSync = (includeNotifications: boolean, includeStats: boolean) => {
+      if (!isMounted || (typeof document !== 'undefined' && document.hidden)) return;
+      const now = Date.now();
+      if (now - lastSoftSyncAt < MIN_SOFT_SYNC_GAP_MS) return;
+      lastSoftSyncAt = now;
 
-      try {
-        const res = await apiFetch('/api/notifications/stream', {
-          method: 'GET',
-          headers: { Accept: 'text/event-stream' },
-          signal: controller.signal,
-        });
-        if (!res.ok || !res.body) {
-          throw new Error(`SSE HTTP ${res.status}`);
-        }
-        sseRetryAttempt = 0;
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        while (isMounted) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split('\n\n');
-          buffer = frames.pop() || '';
-
-          for (const frame of frames) {
-            if (!frame.trim() || frame.startsWith(':')) continue;
-            if (frame.includes('event: notification') || frame.includes('event: read_sync')) {
-              if (isMounted) {
-                loadNotifications({ category: notifCategoryRef.current, offset: 0, append: false, silent: true });
-                if (frame.includes('rbac') || frame.includes('RBAC-POLICY')) {
-                  syncRbacPermissions();
-                }
-                if (frame.includes('tag_layout') || frame.includes('TAG-LAYOUT')) {
-                  syncTagLayouts(true);
-                }
-              }
-            }
-          }
-        }
-      } catch (err: any) {
-        if (controller.signal.aborted || !isMounted) return;
+      if (includeNotifications) {
+        loadNotifications({ category: notifCategoryRef.current, offset: 0, append: false, silent: true });
       }
-
-      if (isMounted) {
-        sseRetryAttempt = Math.min(sseRetryAttempt + 1, 5);
-        const delayMs = Math.min(3000 * Math.pow(2, sseRetryAttempt - 1), 30000);
-        sseReconnectTimer = setTimeout(connectNotificationStream, delayMs);
+      if (includeStats) {
+        api.getDashboardStats().then(s => { if (isMounted && s) setDashboardStats(s); }).catch(() => {});
       }
+      syncRbacPermissions();
+      syncTagLayouts(false);
     };
 
-    void connectNotificationStream();
-
-    // 2. Fallback polling hemat-resource (jeda saat tab tidak aktif) + sinkronisasi statistik dasbor & RBAC
     const notifInterval = setInterval(() => {
       if (isMounted && typeof document !== 'undefined' && !document.hidden) {
+        lastSoftSyncAt = Date.now();
         loadNotifications({ category: notifCategoryRef.current, offset: 0, append: false, silent: true });
         api.getDashboardStats().then(s => { if (isMounted && s) setDashboardStats(s); }).catch(() => {});
         syncRbacPermissions();
@@ -1573,15 +1560,12 @@ export default function App() {
 
     const handleVisibilityChange = () => {
       if (isMounted && !document.hidden) {
-        loadNotifications({ category: notifCategoryRef.current, offset: 0, append: false, silent: true });
-        syncRbacPermissions();
-        syncTagLayouts(false);
+        runThrottledSync(true, false);
       }
     };
     const handleWindowFocus = () => {
       if (isMounted) {
-        syncRbacPermissions();
-        syncTagLayouts(false);
+        runThrottledSync(false, false);
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -1589,8 +1573,6 @@ export default function App() {
 
     return () => {
       isMounted = false;
-      sseAbortController?.abort();
-      if (sseReconnectTimer) clearTimeout(sseReconnectTimer);
       clearInterval(notifInterval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleWindowFocus);
@@ -2092,6 +2074,31 @@ export default function App() {
 
   const isBrandB2B = !canViewAllBrands && isCurrentBrandB2B;
   const isBrandRetail = !canViewAllBrands && !isCurrentBrandB2B;
+  const [supportContact, setSupportContact] = useState<SupportContactConfig | null>(null);
+
+  useEffect(() => {
+    if (!currentUser?.id) {
+      setSupportContact(null);
+      return;
+    }
+    let cancelled = false;
+    apiFetch('/api/support-contact')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data || typeof data !== 'object') return;
+        setSupportContact({
+          enabled: Boolean(data.enabled),
+          whatsappNumber: String(data.whatsappNumber || ''),
+          displayNumber: String(data.displayNumber || ''),
+          label: String(data.label ?? ''),
+          defaultMessage: String(data.defaultMessage || ''),
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id]);
 
   // Auto-redirect jika akun mencoba membuka menu di luar hak akses perannya
   useEffect(() => {
@@ -2871,11 +2878,12 @@ export default function App() {
     }
 
     let cancelled = false;
-    QRCode.toDataURL(payload, {
+    createQrCodeDataUrl(payload, {
       width: 160,
       margin: 1,
       errorCorrectionLevel: 'M',
-      color: { dark: '#0f172a', light: '#ffffff' }
+      darkColor: '#0f172a',
+      lightColor: '#ffffff',
     })
       .then((url) => {
         if (hoveredTagQrCacheRef.current.size > 200) {
@@ -4901,7 +4909,7 @@ export default function App() {
         onClose={onClose}
         zIndexClass={zIndexClass}
         maxWidthClass="max-w-2xl"
-        title={mode === 'edit' ? 'Edit Data Proyek' : 'Alokasikan Tag ke Proyek'}
+        title={mode === 'edit' ? 'Edit Alokasi Proyek' : 'Alokasi Proyek'}
         icon={mode === 'edit' ? <Edit3 size={18} /> : <Building2 size={18} />}
         footerClassName="px-5 sm:px-6 py-3.5 bg-slate-50/90 dark:bg-zinc-800/80 border-t border-slate-100 dark:border-zinc-800 flex flex-col sm:flex-row items-center justify-between gap-2.5 flex-shrink-0"
         footer={
@@ -4942,158 +4950,147 @@ export default function App() {
         />
 
         {/* ROW 1: NAMA PROYEK (1 BARIS PENUH) */}
-            <div>
-              <label className={labelCls}>
-                Nama Proyek <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                value={projectName}
-                onChange={(e) => onProjectNameChange(e.target.value)}
-                placeholder="Contoh: RSUD Kediri, Hotel Aston"
-                className={inputCls}
-              />
-            </div>
+        <div>
+          <label className={labelCls}>
+            Nama Proyek <span className="text-rose-500">*</span>
+          </label>
+          <input
+            type="text"
+            value={projectName}
+            onChange={(e) => onProjectNameChange(e.target.value)}
+            placeholder="Contoh: RSUD Kediri, Hotel Aston"
+            className={inputCls}
+          />
+        </div>
 
-            {/* ROW 2: SPESIFIKASI MATERIAL & KODE / TYPE */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className={labelCls}>
-                  Spesifikasi Material {specsRequired && <span className="text-rose-500">*</span>}
-                </label>
-                <EditableAttributeSelect
-                  value={values.specs}
-                  onChange={(val) => onChangeValues({ specs: val })}
-                  options={materialSpecOptions}
-                  onUpdateOptions={(next, meta) => handleUpdateMaterialSpecOptions(next, meta)}
-                  placeholder="Pilih spesifikasi material..."
-                  searchPlaceholder="Cari spesifikasi material..."
-                  addPlaceholder="Tambah spesifikasi baru..."
-                  allowClear
-                  isSaving={isSavingProjectAttributes}
-                  maxLength={300}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Kode / Type</label>
-                <input
-                  type="text"
-                  value={values.codeType}
-                  onChange={(e) => onChangeValues({ codeType: e.target.value })}
-                  placeholder="Contoh: SUMAS-CUB-2026"
-                  className={inputCls}
-                />
-              </div>
-            </div>
+        {/* ROW 2: SPESIFIKASI (1 BARIS PENUH) */}
+        <div>
+          <label className={labelCls}>
+            Spesifikasi {specsRequired && <span className="text-rose-500">*</span>}
+          </label>
+          <EditableAttributeSelect
+            value={values.specs}
+            onChange={(val) => onChangeValues({ specs: val })}
+            options={materialSpecOptions}
+            onUpdateOptions={(next, meta) => handleUpdateMaterialSpecOptions(next, meta)}
+            placeholder="Pilih spesifikasi..."
+            searchPlaceholder="Cari spesifikasi..."
+            addPlaceholder="Tambah spesifikasi baru..."
+            allowClear
+            isSaving={isSavingProjectAttributes}
+            maxLength={300}
+          />
+        </div>
 
-            {/* ROW 3: MASA GARANSI & TANGGAL MULAI GARANSI */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <label className={labelCls}>Masa Garansi</label>
-                <WarrantyAttributeSelect
-                  value={values.warranty}
-                  onSelect={(opt) => {
-                    if (!opt) {
-                      onChangeValues({
-                        warranty: '',
-                        warrantyStartDate: '',
-                        warrantyDurationValue: 0,
-                        warrantyDurationUnit: 'none',
-                      });
-                      return;
-                    }
-                    const hasDur = opt.durationUnit !== 'none' && opt.durationValue > 0;
-                    onChangeValues({
-                      warranty: opt.label,
-                      warrantyDurationValue: hasDur ? opt.durationValue : 0,
-                      warrantyDurationUnit: hasDur ? opt.durationUnit : 'none',
-                      warrantyStartDate: hasDur ? values.warrantyStartDate || getTodayWibIso() : '',
-                    });
-                  }}
-                  options={warrantyOptions}
-                  onUpdateOptions={(next, meta) => handleUpdateWarrantyOptions(next, meta)}
-                  placeholder="Pilih masa garansi..."
-                  searchPlaceholder="Cari masa garansi..."
-                  allowClear
-                  isSaving={isSavingProjectAttributes}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Tanggal Mulai Garansi</label>
-                <WarrantyCalendarPicker
-                  value={values.warrantyStartDate}
-                  onChange={(iso) => onChangeValues({ warrantyStartDate: iso })}
-                  disabled={
-                    !values.warranty.trim() ||
-                    values.warrantyDurationUnit === 'none' ||
-                    values.warrantyDurationValue < 1
-                  }
-                  placeholder={
-                    values.warranty.trim() && values.warrantyDurationUnit !== 'none'
-                      ? 'Pilih tanggal mulai...'
-                      : 'Pilih masa garansi dulu'
-                  }
-                />
-              </div>
-            </div>
+        {/* ROW 3: KODE PRODUKSI & KODE / TYPE */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label className={labelCls}>Kode Produksi</label>
+            <input
+              type="text"
+              value={values.prodCode}
+              onChange={(e) => onChangeValues({ prodCode: e.target.value })}
+              placeholder="Contoh: PRD-2026-10-A"
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Kode / Type</label>
+            <input
+              type="text"
+              value={values.codeType}
+              onChange={(e) => onChangeValues({ codeType: e.target.value })}
+              placeholder="Contoh: SUMAS-CUB-2026"
+              className={inputCls}
+            />
+          </div>
+        </div>
 
-            {renderWarrantySchedulePreview(
-              values.warranty,
-              values.warrantyStartDate,
-              values.warrantyDurationValue,
-              values.warrantyDurationUnit
-            )}
+        {/* ROW 4: GARANSI & TANGGAL MULAI GARANSI */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label className={labelCls}>Garansi</label>
+            <WarrantyAttributeSelect
+              value={values.warranty}
+              onSelect={(opt) => {
+                if (!opt) {
+                  onChangeValues({
+                    warranty: '',
+                    warrantyStartDate: '',
+                    warrantyDurationValue: 0,
+                    warrantyDurationUnit: 'none',
+                  });
+                  return;
+                }
+                const hasDur = opt.durationUnit !== 'none' && opt.durationValue > 0;
+                onChangeValues({
+                  warranty: opt.label,
+                  warrantyDurationValue: hasDur ? opt.durationValue : 0,
+                  warrantyDurationUnit: hasDur ? opt.durationUnit : 'none',
+                  warrantyStartDate: hasDur ? values.warrantyStartDate || getTodayWibIso() : '',
+                });
+              }}
+              options={warrantyOptions}
+              onUpdateOptions={(next, meta) => handleUpdateWarrantyOptions(next, meta)}
+              placeholder="Pilih garansi..."
+              searchPlaceholder="Cari garansi..."
+              allowClear
+              isSaving={isSavingProjectAttributes}
+            />
+          </div>
+          <div>
+            <label className={labelCls}>Tanggal Mulai Garansi</label>
+            <WarrantyCalendarPicker
+              value={values.warrantyStartDate}
+              onChange={(iso) => onChangeValues({ warrantyStartDate: iso })}
+              disabled={
+                !values.warranty.trim() ||
+                values.warrantyDurationUnit === 'none' ||
+                values.warrantyDurationValue < 1
+              }
+              placeholder={
+                values.warranty.trim() && values.warrantyDurationUnit !== 'none'
+                  ? 'Pilih tanggal mulai...'
+                  : 'Pilih garansi dulu'
+              }
+            />
+          </div>
+        </div>
 
-            {/* ROW 4: KODE PRODUKSI */}
-            <div>
-              <label className={labelCls}>Kode Produksi</label>
-              <input
-                type="text"
-                value={values.prodCode}
-                onChange={(e) => onChangeValues({ prodCode: e.target.value })}
-                placeholder="Contoh: PRD-2026-10-A"
-                className={inputCls}
-              />
-            </div>
+        {renderWarrantySchedulePreview(
+          values.warranty,
+          values.warrantyStartDate,
+          values.warrantyDurationValue,
+          values.warrantyDurationUnit
+        )}
 
-            {/* ROW 5: DESKRIPSI PROYEK (+ ALASAN PERUBAHAN UNTUK EDIT) */}
-            {mode === 'edit' ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className={labelCls}>Deskripsi Proyek</label>
-                  <textarea
-                    rows={2}
-                    value={values.note}
-                    onChange={(e) => onChangeValues({ note: e.target.value })}
-                    placeholder="Tuliskan deskripsi proyek, lokasi gedung, atau keterangan..."
-                    className={textareaCls}
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>
-                    Alasan Perubahan <span className="text-rose-500">*</span>
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={reasonValue || ''}
-                    onChange={(e) => onReasonChange?.(e.target.value)}
-                    placeholder="Jelaskan alasan perubahan untuk riwayat audit..."
-                    className={textareaCls}
-                  />
-                </div>
-              </div>
-            ) : (
-              <div>
-                <label className={labelCls}>Deskripsi Proyek</label>
-                <textarea
-                  rows={2}
-                  value={values.note}
-                  onChange={(e) => onChangeValues({ note: e.target.value })}
-                  placeholder="Tuliskan deskripsi proyek, lokasi gedung, atau keterangan..."
-                  className={textareaCls}
-                />
-              </div>
-            )}
+        {/* ROW 5: CATATAN (1 BARIS PENUH, IDENTIK DI CREATE & EDIT) */}
+        <div>
+          <label className={labelCls}>Catatan</label>
+          <textarea
+            rows={2}
+            value={values.note}
+            onChange={(e) => onChangeValues({ note: e.target.value })}
+            placeholder="Tuliskan catatan proyek, lokasi gedung, atau keterangan..."
+            className={textareaCls}
+          />
+        </div>
+
+        {/* ROW 6 (KHUSUS EDIT): ALASAN PERUBAHAN */}
+        {mode === 'edit' && (
+          <div>
+            <label className={labelCls}>
+              Alasan Perubahan <span className="text-rose-500">*</span>
+            </label>
+            <textarea
+              rows={2}
+              value={reasonValue || ''}
+              onChange={(e) => onReasonChange?.(e.target.value)}
+              placeholder="Jelaskan alasan perubahan untuk riwayat audit..."
+              className={textareaCls}
+            />
+          </div>
+        )}
 
             {errorText && (
               <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-600 dark:text-rose-400 flex items-center gap-2">
@@ -6544,7 +6541,8 @@ export default function App() {
         'info'
       );
 
-      // 2. Render PDF sesuai template custom
+      // 2. Muat generator PDF secara on-demand agar bundle awal tetap ringan
+      const { generateCustomStickersPdf, saveFileWithNativePicker } = await import('./utils/pdfGenerator');
       const pdfBlob = await generateCustomStickersPdf(batch, tags, template);
 
       // 3. Nama file default
@@ -6602,6 +6600,7 @@ export default function App() {
         return;
       }
 
+      const { generateTagsCsv, saveFileWithNativePicker } = await import('./utils/pdfGenerator');
       const csvBlob = generateTagsCsv(batch, tags);
       const cleanBatchId = String(batch.batchId).trim().replace(/[^a-zA-Z0-9_-]/g, '_').replace(/_+/g, '_');
       const defaultFileName = `Batch_${cleanBatchId}_Data_Tag.csv`;
@@ -8922,15 +8921,19 @@ export default function App() {
         </div>
 
         {/* MODAL DETAIL RIWAYAT TELEMETRI & PETA TITIK LOKASI SCAN */}
-        <ScanDetailModal
-          isOpen={isScanDetailModalOpen}
-          onClose={() => {
-            setIsScanDetailModalOpen(false);
-            setSelectedScanDetail(null);
-          }}
-          scan={selectedScanDetail}
-          onTriggerAlert={triggerAlert}
-        />
+        {isScanDetailModalOpen && (
+          <Suspense fallback={null}>
+            <ScanDetailModal
+              isOpen={isScanDetailModalOpen}
+              onClose={() => {
+                setIsScanDetailModalOpen(false);
+                setSelectedScanDetail(null);
+              }}
+              scan={selectedScanDetail}
+              onTriggerAlert={triggerAlert}
+            />
+          </Suspense>
+        )}
       </div>
     );
   };
@@ -9070,6 +9073,16 @@ export default function App() {
         </header>
 
         {/* SCROLLABLE CONTENT */}
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center p-10">
+              <div className="flex items-center gap-3 text-xs sm:text-sm font-medium text-slate-500 dark:text-zinc-400">
+                <span className="w-5 h-5 rounded-full border-2 border-[#c28e62]/30 border-t-[#c28e62] animate-spin" />
+                <span>Memuat modul...</span>
+              </div>
+            </div>
+          }
+        >
         {activeMenu === 'tag-qr' ? (
           <div 
             className="flex-1 overflow-y-auto p-3.5 sm:p-5 md:p-6 lg:p-7 xl:p-8 pb-16 sm:pb-24 animate-in fade-in duration-300"
@@ -9531,7 +9544,12 @@ export default function App() {
             }}
           />
         ) : activeMenu === 'settings' ? (
-          <SettingsManager onAlert={triggerAlert} isSuperAdmin={canManageSettings} currentUser={currentUser} />
+          <SettingsManager
+            onAlert={triggerAlert}
+            isSuperAdmin={canManageSettings}
+            currentUser={currentUser}
+            onSupportContactUpdated={setSupportContact}
+          />
         ) : (
           /* KONTEN KOSONG (PLACEHOLDER) UNTUK MENU LAIN */
           <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 md:p-6 lg:p-7 xl:p-8 pb-16 sm:pb-24 animate-in fade-in duration-300">
@@ -9562,7 +9580,21 @@ export default function App() {
             </div>
           </div>
         )}
+        </Suspense>
       </main>
+
+      {/* FLOATING WHATSAPP BANTUAN PENYEDIA LAYANAN (KHUSUS DASHBOARD KLIEN / ADMIN BRAND) */}
+      {!isAdminRole && (
+        <FloatingWhatsAppButton
+          config={supportContact}
+          userName={currentUser?.name}
+          brandName={
+            managedBrands.length > 1
+              ? managedBrands.map((b) => b.name).join(', ')
+              : activeBrandName
+          }
+        />
+      )}
 
       {/* ============================================================== */}
       {/* SELURUH MODAL & DROPDOWN PORTAL DIKEMBALIKAN UTUH DI SINI */}
@@ -9968,7 +10000,7 @@ export default function App() {
         values: allocationForm,
         onChangeValues: (patch) => setAllocationForm({ ...allocationForm, ...patch }),
         validationHint: !allocationForm.project.trim() || !allocationForm.specs.trim()
-          ? { ok: false, text: 'Mohon isi Nama Proyek & Spesifikasi Material' }
+          ? { ok: false, text: 'Mohon isi Nama Proyek & Spesifikasi' }
           : { ok: true, text: 'Data alokasi siap disimpan' },
         isSubmitDisabled: !allocationForm.project.trim() || !allocationForm.specs.trim() || busyBatchAction === 'allocate',
         submitLabel: busyBatchAction === 'allocate' ? 'Menyimpan...' : 'Simpan & Alokasikan',
@@ -11410,15 +11442,17 @@ export default function App() {
                 {showLabelGuide && (
                   <div className="mt-2 p-3 bg-slate-50 dark:bg-zinc-950/60 rounded-xl border border-slate-200 dark:border-zinc-800 flex flex-col sm:flex-row items-center gap-3.5">
                     <div className="relative shrink-0 flex items-center justify-center p-2.5 bg-slate-100 dark:bg-zinc-900 rounded-xl border border-slate-200 dark:border-zinc-800">
-                      <TagStickerPreview
-                        template={activeTagTemplate}
-                        pxPerMm={Math.min(
-                          3.4,
-                          140 / Math.max(10, activeTagTemplate.sticker.widthMm),
-                          155 / Math.max(10, activeTagTemplate.sticker.heightMm)
-                        )}
-                        sampleBatch={batchToDownload}
-                      />
+                      <Suspense fallback={<div className="w-28 h-28 rounded-lg bg-slate-200/70 dark:bg-zinc-800 animate-pulse" />}>
+                        <TagStickerPreview
+                          template={activeTagTemplate}
+                          pxPerMm={Math.min(
+                            3.4,
+                            140 / Math.max(10, activeTagTemplate.sticker.widthMm),
+                            155 / Math.max(10, activeTagTemplate.sticker.heightMm)
+                          )}
+                          sampleBatch={batchToDownload}
+                        />
+                      </Suspense>
                     </div>
 
                     <div className="flex-1 min-w-0 text-left space-y-2 text-xs">
@@ -14498,27 +14532,29 @@ export default function App() {
         document.body
       )}
 
-      {canEditTagLayout && (
-        <TagLayoutStudioModal
-          isOpen={isTagStudioOpen}
-          onClose={() => setIsTagStudioOpen(false)}
-          canEdit={canEditTagLayout}
-          templates={tagTemplates}
-          activeTemplateId={activeTagTemplate.id}
-          onSaveTemplate={handleSaveTagTemplate}
-          onDeleteTemplate={handleDeleteTagTemplate}
-          onSelectTemplate={handleSelectTagTemplate}
-          sampleBatch={batchToDownload || batches[0] || null}
-          sampleTag={(() => {
-            const targetBatch = batchToDownload || batches[0];
-            if (!targetBatch) return currentTags[0] || null;
-            const matchedCurrent = currentTags.find((t) => t.batchId === targetBatch.id);
-            return matchedCurrent || targetBatch.sampleTag || null;
-          })()}
-          onDownloadPdfWithTemplate={
-            canDownloadBatch && batchToDownload ? (tpl) => handleDownloadPDF(tpl) : undefined
-          }
-        />
+      {canEditTagLayout && isTagStudioOpen && (
+        <Suspense fallback={null}>
+          <TagLayoutStudioModal
+            isOpen={isTagStudioOpen}
+            onClose={() => setIsTagStudioOpen(false)}
+            canEdit={canEditTagLayout}
+            templates={tagTemplates}
+            activeTemplateId={activeTagTemplate.id}
+            onSaveTemplate={handleSaveTagTemplate}
+            onDeleteTemplate={handleDeleteTagTemplate}
+            onSelectTemplate={handleSelectTagTemplate}
+            sampleBatch={batchToDownload || batches[0] || null}
+            sampleTag={(() => {
+              const targetBatch = batchToDownload || batches[0];
+              if (!targetBatch) return currentTags[0] || null;
+              const matchedCurrent = currentTags.find((t) => t.batchId === targetBatch.id);
+              return matchedCurrent || targetBatch.sampleTag || null;
+            })()}
+            onDownloadPdfWithTemplate={
+              canDownloadBatch && batchToDownload ? (tpl) => handleDownloadPDF(tpl) : undefined
+            }
+          />
+        </Suspense>
       )}
 
     </div>

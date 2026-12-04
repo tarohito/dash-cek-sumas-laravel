@@ -2,36 +2,52 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\SendSecurityAlertJob;
 use App\Services\NotificationService;
 use App\Services\RbacService;
 use App\Services\SecurityHardeningService;
 use App\Services\SecurityPolicyService;
+use App\Services\StatsCacheService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class ScanController extends Controller
 {
     /**
-     * @return array{brands: array<string, bool>, batches: array<string, bool>}
+     * @return array{brands: array<string, bool>, exactBrands: string[], batches: array<string, bool>}
      */
-    private function loadActiveScanSets(): array
+    private function loadActiveScanSets(array $scope = []): array
     {
+        $isGlobal = !empty($scope['isGlobal']);
         $brands = [];
-        foreach (DB::table('brands')->select(['name'])->get() as $br) {
-            $lower = strtolower(trim((string) ($br->name ?? '')));
+        $exactBrands = [];
+        foreach (DB::table('brands')->select(['id', 'name'])->get() as $br) {
+            $exact = trim((string) ($br->name ?? ''));
+            $lower = strtolower($exact);
             if ($lower !== '') {
                 $brands[$lower] = true;
+                if ($isGlobal || empty($scope) || RbacService::canScopeAccessBrand($scope, $exact, $br->id ?? null)) {
+                    $exactBrands[] = $exact;
+                }
             }
         }
+        $batchQuery = DB::table('batches')->select(['batchId']);
+        if (!$isGlobal && !empty($scope)) {
+            if (empty($exactBrands)) {
+                return ['brands' => $brands, 'exactBrands' => [], 'batches' => []];
+            }
+            $batchQuery->whereIn('brand', $exactBrands);
+        }
         $batches = [];
-        foreach (DB::table('batches')->select(['batchId'])->get() as $b) {
+        foreach ($batchQuery->get() as $b) {
             $lower = strtolower(trim((string) ($b->batchId ?? '')));
             if ($lower !== '') {
                 $batches[$lower] = true;
             }
         }
-        return ['brands' => $brands, 'batches' => $batches];
+        return ['brands' => $brands, 'exactBrands' => $exactBrands, 'batches' => $batches];
     }
 
     private function isScanPointLinkedToActiveData(object $row, array $activeSets): bool
@@ -54,8 +70,26 @@ class ScanController extends Controller
         }
 
         $scope = $this->brandScope($request);
-        $activeSets = $this->loadActiveScanSets();
-        $rows = DB::table('scan_points')->orderBy('id')->get();
+        $isGlobal = !empty($scope['isGlobal']);
+        $includeHistory = $request->query('includeHistory', '1') !== '0';
+        $activeSets = $this->loadActiveScanSets($scope);
+
+        if (!$isGlobal && empty($activeSets['exactBrands'])) {
+            return response()->json([]);
+        }
+
+        $query = DB::table('scan_points')->orderBy('id');
+        if (!$includeHistory) {
+            $query->select([
+                'id', 'city', 'province', 'venue', 'lat', 'lng', 'totalScans', 'todayScans',
+                'brand', 'productType', 'batchId', 'latestTagId', 'pin', 'latestTime',
+                'isB2B', 'status', 'anomalyReason', 'deviceInfo', 'createdAt',
+            ]);
+        }
+        if (!$isGlobal) {
+            $query->whereIn('brand', $activeSets['exactBrands']);
+        }
+        $rows = $query->get();
         $result = [];
 
         foreach ($rows as $rowObj) {
@@ -63,11 +97,11 @@ class ScanController extends Controller
                 continue;
             }
             $r = (array) $rowObj;
-            if (empty($scope['isGlobal']) && !RbacService::canScopeAccessBrand($scope, $r['brand'] ?? null)) {
+            if (!$isGlobal && !RbacService::canScopeAccessBrand($scope, $r['brand'] ?? null)) {
                 continue;
             }
             $history = [];
-            if (!empty($r['scanHistory'])) {
+            if ($includeHistory && !empty($r['scanHistory'])) {
                 $decoded = is_string($r['scanHistory']) ? json_decode($r['scanHistory'], true) : $r['scanHistory'];
                 if (is_array($decoded)) {
                     $history = $decoded;
@@ -92,43 +126,64 @@ class ScanController extends Controller
         }
 
         $scope = $this->brandScope($request);
-        $activeSets = $this->loadActiveScanSets();
-        $rows = DB::table('scan_points')->select(['brand', 'batchId', 'status', 'totalScans', 'todayScans'])->get();
+        $payload = StatsCacheService::remember('scan_stats', $scope, function () use ($scope): array {
+            $isGlobal = !empty($scope['isGlobal']);
+            $activeSets = $this->loadActiveScanSets($scope);
 
-        $totalLocations = 0;
-        $totalScans = 0;
-        $todayScans = 0;
-        $valid = 0;
-        $repeated = 0;
-        $suspicious = 0;
+            if (!$isGlobal && empty($activeSets['exactBrands'])) {
+                return [
+                    'totalLocations' => 0,
+                    'totalScans' => 0,
+                    'todayScans' => 0,
+                    'valid' => 0,
+                    'repeated' => 0,
+                    'suspicious' => 0,
+                ];
+            }
 
-        foreach ($rows as $r) {
-            if (!$this->isScanPointLinkedToActiveData($r, $activeSets)) {
-                continue;
+            $query = DB::table('scan_points')->select(['brand', 'batchId', 'status', 'totalScans', 'todayScans']);
+            if (!$isGlobal) {
+                $query->whereIn('brand', $activeSets['exactBrands']);
             }
-            if (empty($scope['isGlobal']) && !RbacService::canScopeAccessBrand($scope, $r->brand ?? null)) {
-                continue;
-            }
-            $totalLocations++;
-            $totalScans += (int) ($r->totalScans ?? 0);
-            $todayScans += (int) ($r->todayScans ?? 0);
-            if ($r->status === 'valid') {
-                $valid++;
-            } elseif ($r->status === 'repeated') {
-                $repeated++;
-            } elseif ($r->status === 'suspicious') {
-                $suspicious++;
-            }
-        }
+            $rows = $query->get();
 
-        return response()->json([
-            'totalLocations' => $totalLocations,
-            'totalScans' => $totalScans,
-            'todayScans' => $todayScans,
-            'valid' => $valid,
-            'repeated' => $repeated,
-            'suspicious' => $suspicious,
-        ]);
+            $totalLocations = 0;
+            $totalScans = 0;
+            $todayScans = 0;
+            $valid = 0;
+            $repeated = 0;
+            $suspicious = 0;
+
+            foreach ($rows as $r) {
+                if (!$this->isScanPointLinkedToActiveData($r, $activeSets)) {
+                    continue;
+                }
+                if (!$isGlobal && !RbacService::canScopeAccessBrand($scope, $r->brand ?? null)) {
+                    continue;
+                }
+                $totalLocations++;
+                $totalScans += (int) ($r->totalScans ?? 0);
+                $todayScans += (int) ($r->todayScans ?? 0);
+                if ($r->status === 'valid') {
+                    $valid++;
+                } elseif ($r->status === 'repeated') {
+                    $repeated++;
+                } elseif ($r->status === 'suspicious') {
+                    $suspicious++;
+                }
+            }
+
+            return [
+                'totalLocations' => $totalLocations,
+                'totalScans' => $totalScans,
+                'todayScans' => $todayScans,
+                'valid' => $valid,
+                'repeated' => $repeated,
+                'suspicious' => $suspicious,
+            ];
+        }, 15);
+
+        return response()->json($payload);
     }
 
     public function activity(Request $request): JsonResponse
@@ -339,6 +394,33 @@ class ScanController extends Controller
                 'todayScans' => $evaluation['newTodayScans'],
             ],
         ]);
+
+        // Dispatch asynchronous external security alert via Laravel Queue when policy triggers match
+        $notifCfg = is_array($settings['notifications'] ?? null) ? $settings['notifications'] : [];
+        $shouldQueueEmailAlert = !empty($notifCfg['emailEnabled'])
+            && trim((string) ($notifCfg['emailRecipients'] ?? '')) !== ''
+            && (
+                ($finalStatus === 'suspicious' && !empty($notifCfg['triggerOnSuspicious']))
+                || (!empty($evaluation['impossibleTravelDetected']) && !empty($notifCfg['triggerOnImpossibleTravel']))
+            );
+
+        if ($shouldQueueEmailAlert) {
+            $throttleMin = max(1, (int) ($notifCfg['throttleMinutes'] ?? 15));
+            $throttleKey = 'sumas:alert_throttle:' . sha1($scanBrand . '|' . ($tagLookup ?: $scanId) . '|' . $finalStatus);
+            if (Cache::add($throttleKey, true, $throttleMin * 60)) {
+                $safeBrand = SecurityHardeningService::escapeHtml($scanBrand);
+                $safeTag = SecurityHardeningService::escapeHtml($tagLookup ?: '-');
+                $safeLoc = SecurityHardeningService::escapeHtml("{$evaluation['city']}, {$evaluation['province']}");
+                $safeReason = SecurityHardeningService::escapeHtml((string) ($evaluation['anomalyReasonText'] ?: 'Anomali pemindaian'));
+                SendSecurityAlertJob::dispatch(
+                    'email',
+                    $notifCfg,
+                    "[ALERT KEAMANAN] Anomali Scan {$scanBrand} ({$tagLookup})",
+                    "Terdeteksi anomali scan pada {$scanBrand}.\nTag: {$tagLookup}\nLokasi: {$evaluation['city']}, {$evaluation['province']}\nTotal Scan: {$evaluation['newTotalScans']}x\nAlasan: " . ($evaluation['anomalyReasonText'] ?: 'Anomali pemindaian'),
+                    "<b>Anomali Scan Terdeteksi</b>\nBrand: {$safeBrand}\nTag: {$safeTag}\nLokasi: {$safeLoc}\nTotal Scan: {$evaluation['newTotalScans']}x\nAlasan: {$safeReason}"
+                );
+            }
+        }
 
         $rawTarget = ($batchRecord && !empty(trim((string) $batchRecord->redirectUrl)))
             ? trim((string) $batchRecord->redirectUrl)

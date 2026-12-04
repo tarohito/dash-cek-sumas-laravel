@@ -5,6 +5,7 @@ namespace App\Services;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class SecurityPolicyService
 {
@@ -94,7 +95,118 @@ class SecurityPolicyService
                 'autoBackupDaily' => true,
                 'retentionDays' => 30,
             ],
+            'providerSupport' => [
+                'whatsappEnabled' => false,
+                'whatsappNumber' => '',
+                'label' => 'Hubungi Bantuan',
+                'defaultMessage' => 'Halo Tim Layanan, saya membutuhkan bantuan terkait dashboard.',
+            ],
         ];
+    }
+
+    /**
+     * Validate and normalize an Indonesian WhatsApp number to canonical E.164 digits (62...) and display (+62...).
+     * Automatically fixes common layperson inputs like 0895..., 895..., +62 0895..., 0062895..., or pasted wa.me links.
+     *
+     * @return array{valid: bool, normalized: string, formatted: string, local: string, autoCorrected: bool, error: ?string}
+     */
+    public static function validateIndonesianWhatsappNumber(?string $raw): array
+    {
+        $trimmed = trim((string) $raw);
+        if ($trimmed === '') {
+            return [
+                'valid' => false,
+                'normalized' => '',
+                'formatted' => '',
+                'local' => '',
+                'autoCorrected' => false,
+                'error' => 'Nomor WhatsApp belum diisi.',
+            ];
+        }
+
+        $digits = preg_replace('/\D+/', '', $trimmed) ?? '';
+        if ($digits === '') {
+            return [
+                'valid' => false,
+                'normalized' => '',
+                'formatted' => '',
+                'local' => '',
+                'autoCorrected' => false,
+                'error' => 'Nomor WhatsApp harus berupa angka (contoh: +628952175677 atau 08952175677).',
+            ];
+        }
+
+        $autoCorrected = false;
+        $clean = $digits;
+
+        if (str_starts_with($clean, '00')) {
+            $clean = substr($clean, 2);
+            $autoCorrected = true;
+        }
+
+        if (str_starts_with($clean, '62')) {
+            $local = ltrim(substr($clean, 2), '0');
+            if ($local !== substr($clean, 2)) {
+                $autoCorrected = true;
+            }
+        } elseif (str_starts_with($clean, '0')) {
+            $local = ltrim($clean, '0');
+            $autoCorrected = true;
+        } else {
+            $local = $clean;
+            $autoCorrected = true;
+        }
+
+        if ($local === '') {
+            return [
+                'valid' => false,
+                'normalized' => '',
+                'formatted' => '',
+                'local' => '',
+                'autoCorrected' => $autoCorrected,
+                'error' => 'Nomor WhatsApp tidak valid. Masukkan nomor setelah +62 (contoh: 08952175677 atau +628952175677).',
+            ];
+        }
+
+        $normalized = '62' . $local;
+        $localLen = strlen($local);
+
+        if ($localLen < 8) {
+            return [
+                'valid' => false,
+                'normalized' => '',
+                'formatted' => '',
+                'local' => $local,
+                'autoCorrected' => $autoCorrected,
+                'error' => 'Nomor WhatsApp terlalu pendek (minimal 8 digit setelah +62, contoh: +628952175677 atau 08952175677).',
+            ];
+        }
+
+        if ($localLen > 13) {
+            return [
+                'valid' => false,
+                'normalized' => '',
+                'formatted' => '',
+                'local' => $local,
+                'autoCorrected' => $autoCorrected,
+                'error' => 'Nomor WhatsApp terlalu panjang (maksimal 13 digit setelah +62).',
+            ];
+        }
+
+        return [
+            'valid' => true,
+            'normalized' => $normalized,
+            'formatted' => '+' . $normalized,
+            'local' => $local,
+            'autoCorrected' => $autoCorrected,
+            'error' => null,
+        ];
+    }
+
+    public static function normalizeWhatsappNumber(?string $raw): string
+    {
+        $checked = self::validateIndonesianWhatsappNumber($raw);
+        return $checked['valid'] ? $checked['normalized'] : '';
     }
 
     public static function mergeSystemSettings(mixed $raw): array
@@ -102,12 +214,159 @@ class SecurityPolicyService
         $defaults = self::defaultSystemSettings();
         $src = is_array($raw) ? $raw : [];
 
+        $anomSrc = is_array($src['anomalyThreshold'] ?? null) ? $src['anomalyThreshold'] : [];
+        $locSrc = is_array($src['locationPolicy'] ?? null) ? $src['locationPolicy'] : [];
+        $notifSrc = is_array($src['notifications'] ?? null) ? $src['notifications'] : [];
+        $backupSrc = is_array($src['backupInfo'] ?? null) ? $src['backupInfo'] : [];
+        $supportSrc = is_array($src['providerSupport'] ?? null) ? $src['providerSupport'] : [];
+
+        $toInt = static function (mixed $val, int $fallback, int $min, int $max): int {
+            if ($val === null || $val === '' || !is_numeric($val)) {
+                return $fallback;
+            }
+            return max($min, min($max, (int) $val));
+        };
+        $toBool = static function (mixed $val, bool $fallback): bool {
+            if ($val === null) {
+                return $fallback;
+            }
+            return filter_var($val, FILTER_VALIDATE_BOOLEAN);
+        };
+        $toStr = static function (mixed $val, string $fallback = ''): string {
+            if ($val === null || is_array($val) || is_object($val)) {
+                return $fallback;
+            }
+            return (string) $val;
+        };
+
+        $warningMax = $toInt($anomSrc['warningMaxScans'] ?? null, (int) $defaults['anomalyThreshold']['warningMaxScans'], 2, 10);
+        $suspiciousMin = $toInt($anomSrc['suspiciousMinScans'] ?? null, $warningMax + 1, $warningMax + 1, 20);
+        $rawMode = strtolower(trim($toStr($locSrc['mode'] ?? null, (string) $defaults['locationPolicy']['mode'])));
+        $mode = in_array($rawMode, ['hybrid', 'strict', 'flexible'], true) ? $rawMode : 'hybrid';
+
         return [
-            'anomalyThreshold' => array_merge($defaults['anomalyThreshold'], is_array($src['anomalyThreshold'] ?? null) ? $src['anomalyThreshold'] : []),
-            'locationPolicy' => array_merge($defaults['locationPolicy'], is_array($src['locationPolicy'] ?? null) ? $src['locationPolicy'] : []),
-            'notifications' => array_merge($defaults['notifications'], is_array($src['notifications'] ?? null) ? $src['notifications'] : []),
-            'backupInfo' => array_merge($defaults['backupInfo'], is_array($src['backupInfo'] ?? null) ? $src['backupInfo'] : []),
+            'anomalyThreshold' => [
+                'validMaxScans' => $toInt($anomSrc['validMaxScans'] ?? null, (int) $defaults['anomalyThreshold']['validMaxScans'], 1, 5),
+                'warningMaxScans' => $warningMax,
+                'suspiciousMinScans' => $suspiciousMin,
+                'cooldownSeconds' => $toInt($anomSrc['cooldownSeconds'] ?? null, (int) $defaults['anomalyThreshold']['cooldownSeconds'], 10, 600),
+                'enableImpossibleTravel' => $toBool($anomSrc['enableImpossibleTravel'] ?? null, (bool) $defaults['anomalyThreshold']['enableImpossibleTravel']),
+                'maxVelocityKmh' => $toInt($anomSrc['maxVelocityKmh'] ?? null, (int) $defaults['anomalyThreshold']['maxVelocityKmh'], 50, 2000),
+                'consecutiveFailureAlert' => $toInt($anomSrc['consecutiveFailureAlert'] ?? null, (int) $defaults['anomalyThreshold']['consecutiveFailureAlert'], 1, 20),
+            ],
+            'locationPolicy' => [
+                'mode' => $mode,
+                'requireGpsByDefault' => $toBool($locSrc['requireGpsByDefault'] ?? null, (bool) $defaults['locationPolicy']['requireGpsByDefault']),
+                'enforceIndonesiaOnly' => $toBool($locSrc['enforceIndonesiaOnly'] ?? null, (bool) $defaults['locationPolicy']['enforceIndonesiaOnly']),
+                'maxAccuracyMeters' => $toInt($locSrc['maxAccuracyMeters'] ?? null, (int) $defaults['locationPolicy']['maxAccuracyMeters'], 20, 1000),
+                'detectMockLocation' => $toBool($locSrc['detectMockLocation'] ?? null, (bool) $defaults['locationPolicy']['detectMockLocation']),
+            ],
+            'notifications' => [
+                'emailEnabled' => $toBool($notifSrc['emailEnabled'] ?? null, (bool) $defaults['notifications']['emailEnabled']),
+                'emailRecipients' => trim($toStr($notifSrc['emailRecipients'] ?? null, '')),
+                'telegramEnabled' => $toBool($notifSrc['telegramEnabled'] ?? null, (bool) $defaults['notifications']['telegramEnabled']),
+                'telegramBotToken' => trim($toStr($notifSrc['telegramBotToken'] ?? null, '')),
+                'telegramChatId' => trim($toStr($notifSrc['telegramChatId'] ?? null, '')),
+                'whatsappEnabled' => $toBool($notifSrc['whatsappEnabled'] ?? null, (bool) $defaults['notifications']['whatsappEnabled']),
+                'whatsappNumber' => trim($toStr($notifSrc['whatsappNumber'] ?? null, '')),
+                'whatsappGatewayUrl' => trim($toStr($notifSrc['whatsappGatewayUrl'] ?? null, (string) $defaults['notifications']['whatsappGatewayUrl'])) ?: (string) $defaults['notifications']['whatsappGatewayUrl'],
+                'whatsappApiToken' => trim($toStr($notifSrc['whatsappApiToken'] ?? null, '')),
+                'triggerOnSuspicious' => $toBool($notifSrc['triggerOnSuspicious'] ?? null, (bool) $defaults['notifications']['triggerOnSuspicious']),
+                'triggerOnImpossibleTravel' => $toBool($notifSrc['triggerOnImpossibleTravel'] ?? null, (bool) $defaults['notifications']['triggerOnImpossibleTravel']),
+                'throttleMinutes' => $toInt($notifSrc['throttleMinutes'] ?? null, (int) $defaults['notifications']['throttleMinutes'], 1, 120),
+            ],
+            'backupInfo' => [
+                'lastBackupDate' => trim($toStr($backupSrc['lastBackupDate'] ?? null, (string) $defaults['backupInfo']['lastBackupDate'])) ?: (string) $defaults['backupInfo']['lastBackupDate'],
+                'autoBackupDaily' => $toBool($backupSrc['autoBackupDaily'] ?? null, (bool) $defaults['backupInfo']['autoBackupDaily']),
+                'retentionDays' => $toInt($backupSrc['retentionDays'] ?? null, (int) $defaults['backupInfo']['retentionDays'], 1, 365),
+            ],
+            'providerSupport' => [
+                'whatsappEnabled' => $toBool($supportSrc['whatsappEnabled'] ?? null, (bool) $defaults['providerSupport']['whatsappEnabled']),
+                'whatsappNumber' => trim($toStr($supportSrc['whatsappNumber'] ?? null, '')),
+                'label' => array_key_exists('label', $supportSrc)
+                    ? trim($toStr($supportSrc['label'], ''))
+                    : (string) $defaults['providerSupport']['label'],
+                'defaultMessage' => trim($toStr($supportSrc['defaultMessage'] ?? null, (string) $defaults['providerSupport']['defaultMessage'])) ?: (string) $defaults['providerSupport']['defaultMessage'],
+            ],
         ];
+    }
+
+    /**
+     * @return array{whatsappEnabled: bool, whatsappNumber: string, normalizedWhatsappNumber: string, label: string, defaultMessage: string, updatedAt: string}
+     */
+    public static function loadProviderSupportSettings(?array $fallbackSupport = null): array
+    {
+        $defaults = self::defaultSystemSettings()['providerSupport'];
+        try {
+            if (Schema::hasTable('provider_support_settings')) {
+                $row = DB::table('provider_support_settings')->where('id', 1)->first();
+                if ($row) {
+                    $rawNumber = trim((string) ($row->whatsappNumber ?? ''));
+                    $normalized = self::normalizeWhatsappNumber($rawNumber);
+                    return [
+                        'whatsappEnabled' => (bool) ($row->whatsappEnabled ?? false),
+                        'whatsappNumber' => $rawNumber,
+                        'normalizedWhatsappNumber' => $normalized,
+                        'label' => trim((string) ($row->label ?? '')),
+                        'defaultMessage' => trim((string) ($row->defaultMessage ?? '')) ?: (string) $defaults['defaultMessage'],
+                        'updatedAt' => (string) ($row->updatedAt ?? ''),
+                    ];
+                }
+            }
+        } catch (\Throwable) {
+        }
+
+        $src = is_array($fallbackSupport) ? $fallbackSupport : [];
+        if (empty($src)) {
+            try {
+                $appRow = DB::table('system_settings')->where('key', 'app_settings')->first(['value']);
+                if ($appRow && !empty($appRow->value)) {
+                    $decoded = json_decode((string) $appRow->value, true);
+                    if (is_array($decoded['providerSupport'] ?? null)) {
+                        $src = $decoded['providerSupport'];
+                    }
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        $rawNumber = trim((string) ($src['whatsappNumber'] ?? ''));
+        $normalized = self::normalizeWhatsappNumber($rawNumber);
+        return [
+            'whatsappEnabled' => filter_var($src['whatsappEnabled'] ?? false, FILTER_VALIDATE_BOOLEAN),
+            'whatsappNumber' => $rawNumber,
+            'normalizedWhatsappNumber' => $normalized,
+            'label' => array_key_exists('label', $src)
+                ? trim((string) ($src['label'] ?? ''))
+                : (string) $defaults['label'],
+            'defaultMessage' => trim((string) ($src['defaultMessage'] ?? '')) ?: (string) $defaults['defaultMessage'],
+            'updatedAt' => '',
+        ];
+    }
+
+    /**
+     * @param array{whatsappEnabled: bool, whatsappNumber: string, label: string, defaultMessage: string} $support
+     */
+    public static function saveProviderSupportSettings(array $support, ?string $updatedBy, string $updatedAt): void
+    {
+        if (!Schema::hasTable('provider_support_settings')) {
+            return;
+        }
+        $rawNumber = trim((string) ($support['whatsappNumber'] ?? ''));
+        $normalized = self::normalizeWhatsappNumber($rawNumber);
+        $defaults = self::defaultSystemSettings()['providerSupport'];
+        DB::table('provider_support_settings')->updateOrInsert(
+            ['id' => 1],
+            [
+                'whatsappEnabled' => !empty($support['whatsappEnabled']) ? 1 : 0,
+                'whatsappNumber' => $rawNumber,
+                'normalizedWhatsappNumber' => $normalized,
+                'label' => trim((string) ($support['label'] ?? '')),
+                'defaultMessage' => trim((string) ($support['defaultMessage'] ?? '')) ?: (string) $defaults['defaultMessage'],
+                'updatedBy' => $updatedBy,
+                'updatedAt' => $updatedAt,
+            ]
+        );
     }
 
     public static function loadActiveSettings(): array
@@ -115,13 +374,16 @@ class SecurityPolicyService
         try {
             return Cache::remember(self::SETTINGS_CACHE_KEY, 300, static function (): array {
                 $row = DB::table('system_settings')->where('key', 'app_settings')->first();
-                if ($row && !empty($row->value)) {
-                    $decoded = json_decode((string) $row->value, true);
-                    if (is_array($decoded)) {
-                        return self::mergeSystemSettings($decoded);
-                    }
-                }
-                return self::mergeSystemSettings(self::defaultSystemSettings());
+                $decoded = ($row && !empty($row->value)) ? json_decode((string) $row->value, true) : [];
+                $merged = self::mergeSystemSettings(is_array($decoded) ? $decoded : []);
+                $support = self::loadProviderSupportSettings($merged['providerSupport']);
+                $merged['providerSupport'] = [
+                    'whatsappEnabled' => $support['whatsappEnabled'],
+                    'whatsappNumber' => $support['whatsappNumber'],
+                    'label' => $support['label'],
+                    'defaultMessage' => $support['defaultMessage'],
+                ];
+                return $merged;
             });
         } catch (\Throwable) {
         }

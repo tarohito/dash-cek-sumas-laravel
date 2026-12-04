@@ -20,33 +20,58 @@ class BatchController extends Controller
         }
 
         $scope = $this->brandScope($request);
-        $tagCounts = DB::table('tags')
-            ->select('batchId')
-            ->selectRaw("COUNT(*) as total_count, SUM(CASE WHEN status = 'Tersedia' THEN 1 ELSE 0 END) as available_count, SUM(CASE WHEN status = 'Telah Digunakan' THEN 1 ELSE 0 END) as used_count, MIN(tagNumber) as sample_tag_number, MAX(pin) as sample_pin")
-            ->groupBy('batchId')
-            ->get()
-            ->keyBy('batchId');
+        $isGlobal = !empty($scope['isGlobal']);
 
         $activeBrandNameSet = [];
-        foreach (DB::table('brands')->select(['name'])->get() as $br) {
-            $lower = strtolower(trim((string) ($br->name ?? '')));
+        $allowedBrandNamesExact = [];
+        foreach (DB::table('brands')->select(['id', 'name'])->get() as $br) {
+            $exact = trim((string) ($br->name ?? ''));
+            $lower = strtolower($exact);
             if ($lower !== '') {
                 $activeBrandNameSet[$lower] = true;
+                if ($isGlobal || RbacService::canScopeAccessBrand($scope, $exact, $br->id ?? null)) {
+                    $allowedBrandNamesExact[] = $exact;
+                }
             }
         }
 
-        $rows = DB::table('batches')->orderByDesc('date')->orderByDesc('id')->get();
-        $result = [];
+        if (empty($allowedBrandNamesExact)) {
+            return response()->json([]);
+        }
 
+        $batchQuery = DB::table('batches')->orderByDesc('date')->orderByDesc('id');
+        if (!$isGlobal) {
+            $batchQuery->whereIn('brand', $allowedBrandNamesExact);
+        }
+        $rows = $batchQuery->get();
+
+        $visibleRows = [];
+        $visibleBatchIds = [];
         foreach ($rows as $rowObj) {
             $row = (array) $rowObj;
             $rowBrandLower = strtolower(trim((string) ($row['brand'] ?? '')));
             if ($rowBrandLower === '' || !isset($activeBrandNameSet[$rowBrandLower])) {
                 continue;
             }
-            if (empty($scope['isGlobal']) && !RbacService::canScopeAccessBrand($scope, $row['brand'] ?? null)) {
+            if (!$isGlobal && !RbacService::canScopeAccessBrand($scope, $row['brand'] ?? null)) {
                 continue;
             }
+            $visibleRows[] = $row;
+            $visibleBatchIds[] = (string) $row['id'];
+        }
+
+        $tagCounts = count($visibleBatchIds) > 0
+            ? DB::table('tags')
+                ->whereIn('batchId', $visibleBatchIds)
+                ->select('batchId')
+                ->selectRaw("COUNT(*) as total_count, SUM(CASE WHEN status = 'Tersedia' THEN 1 ELSE 0 END) as available_count, SUM(CASE WHEN status = 'Telah Digunakan' THEN 1 ELSE 0 END) as used_count, MIN(tagNumber) as sample_tag_number, MAX(pin) as sample_pin")
+                ->groupBy('batchId')
+                ->get()
+                ->keyBy('batchId')
+            : collect();
+
+        $result = [];
+        foreach ($visibleRows as $row) {
             $tc = $tagCounts->get($row['id']);
             $samplePin = $tc ? (string) ($tc->sample_pin ?? '') : '';
             $row['qty'] = (int) ($row['qty'] ?? 0);

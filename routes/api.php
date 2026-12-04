@@ -98,6 +98,7 @@ Route::middleware('throttle:api-global')->group(function () {
         Route::get('/notifications', [NotificationController::class, 'index']);
         Route::post('/notifications/mark-read', [NotificationController::class, 'markRead']);
 
+        Route::get('/support-contact', [SettingsController::class, 'supportContact']);
         Route::get('/settings', [SettingsController::class, 'index']);
         Route::put('/settings', [SettingsController::class, 'update']);
         Route::post('/settings/test-alert', [SettingsController::class, 'testAlert'])->middleware('throttle:heavy-ops');

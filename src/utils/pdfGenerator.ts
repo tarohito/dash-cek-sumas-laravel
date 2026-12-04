@@ -2,6 +2,12 @@ import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import { KODE_MONO_BOLD_BASE64 } from './kodeMonoFont';
 import {
+  createQrCodeDataUrl,
+  getQrCodePayload,
+  type BatchItem,
+  type TagItem,
+} from './qrHelper';
+import {
   computeSheetGrid,
   createOfficialDefaultTemplate,
   resolveDynamicText,
@@ -10,25 +16,7 @@ import {
   type TagLayoutTemplate,
 } from './tagLayoutTemplate';
 
-export interface TagItem {
-  id: string;
-  batchId: string;
-  tagNumber: string;
-  pin: string;
-  status?: string;
-  project?: string;
-}
-
-export interface BatchItem {
-  id: string;
-  batchId: string;
-  date: string;
-  sku: string;
-  brand: string;
-  qty: number;
-  qrType?: string;
-  redirectUrl?: string;
-}
+export { createQrCodeDataUrl, getQrCodePayload, type BatchItem, type TagItem };
 
 /**
  * Menyimpan file menggunakan native file picker OS (showSaveFilePicker)
@@ -124,31 +112,6 @@ function setDocFont(doc: jsPDF, family: TagFontFamily, weight: 'bold' | 'normal'
 /**
  * Menghasilkan image data URL untuk QR Code menggunakan qrcode library (untuk preview UI)
  */
-export async function createQrCodeDataUrl(
-  payload: string,
-  options?: {
-    darkColor?: string;
-    lightColor?: string;
-    margin?: number;
-    errorCorrectionLevel?: 'L' | 'M' | 'Q' | 'H';
-  }
-): Promise<string> {
-  try {
-    return await QRCode.toDataURL(payload, {
-      width: 400,
-      margin: options?.margin ?? 2,
-      errorCorrectionLevel: options?.errorCorrectionLevel ?? 'M',
-      color: {
-        dark: options?.darkColor || '#000000',
-        light: options?.lightColor || '#ffffff',
-      },
-    });
-  } catch (err) {
-    console.error('Gagal generate QR Code:', err);
-    return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
-  }
-}
-
 export interface VectorQrData {
   size: number;
   margin: number;
@@ -326,16 +289,6 @@ function drawVectorQrInPdf(
 /**
  * Menentukan isi payload QR Code berdasarkan tipe batch (Statis / Dinamis)
  */
-export function getQrCodePayload(batch: BatchItem, tag: TagItem): string {
-  const base = (batch.redirectUrl || 'https://cek.sumas.id/').trim();
-  if (batch.qrType === 'static') {
-    return base;
-  }
-  const cleanBase = base.replace(/\/+$/, '');
-  const separator = cleanBase.includes('?') ? '&' : '/?';
-  return `${cleanBase}${separator}id=${encodeURIComponent(tag.tagNumber)}&pin=${encodeURIComponent(tag.pin)}`;
-}
-
 function detectImageFormat(dataUrl: string): 'PNG' | 'JPEG' | 'WEBP' {
   const lower = dataUrl.slice(0, 40).toLowerCase();
   if (lower.includes('image/jpeg') || lower.includes('image/jpg')) return 'JPEG';

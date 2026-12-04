@@ -1038,4 +1038,90 @@ class SumasFullEndpointTest extends TestCase
             ->json();
         $this->assertSame(['Phenolic Board Sync Test'], $restoredAttrs['materialSpecs'] ?? []);
     }
+
+    public function test_provider_whatsapp_support_setting_and_client_endpoint(): void
+    {
+        $superAdmin = $this->loginAs('kalinggajeandy3@gmail.com', 'SumasPass2026!');
+        $brandAdmin = $this->loginAs('budi.s@sumas.id', 'SumasPass2026!');
+
+        // Default: disabled
+        $initial = $this->authedGet($brandAdmin, '/api/support-contact')
+            ->assertStatus(200)
+            ->json();
+        $this->assertFalse($initial['enabled']);
+
+        // Reject enabling without a valid Indonesian WhatsApp number (with structured field error)
+        $badRes = $this->authedMutation($superAdmin, 'PUT', '/api/settings', [
+            'providerSupport' => [
+                'whatsappEnabled' => true,
+                'whatsappNumber' => '123',
+            ],
+        ])->assertStatus(422)->json();
+        $this->assertSame('providerSupport.whatsappNumber', $badRes['field'] ?? null);
+
+        // Super Admin enables & saves provider WhatsApp support using layperson 08952175677 format
+        $this->authedMutation($superAdmin, 'PUT', '/api/settings', [
+            'providerSupport' => [
+                'whatsappEnabled' => true,
+                'whatsappNumber' => '08952175677',
+                'label' => 'Bantuan Teknis',
+                'defaultMessage' => 'Halo tim support, mohon bantuannya.',
+            ],
+        ])->assertStatus(200);
+
+        // Admin Brand (client) can fetch support contact without settings.view permission
+        $active = $this->authedGet($brandAdmin, '/api/support-contact')
+            ->assertStatus(200)
+            ->json();
+        $this->assertTrue($active['enabled']);
+        $this->assertSame('628952175677', $active['whatsappNumber']);
+        $this->assertSame('+628952175677', $active['displayNumber']);
+        $this->assertSame('Bantuan Teknis', $active['label']);
+        $this->assertSame('Halo tim support, mohon bantuannya.', $active['defaultMessage']);
+
+        // Verify persistence in dedicated provider_support_settings table & clean non-null GET /api/settings
+        $dbSupport = DB::table('provider_support_settings')->where('id', 1)->first();
+        $this->assertNotNull($dbSupport);
+        $this->assertSame(1, (int) $dbSupport->whatsappEnabled);
+        $this->assertSame('+628952175677', $dbSupport->whatsappNumber);
+        $this->assertSame('628952175677', $dbSupport->normalizedWhatsappNumber);
+
+        $fullSettings = $this->authedGet($superAdmin, '/api/settings')->assertStatus(200)->json();
+        $this->assertIsString($fullSettings['notifications']['emailRecipients']);
+        $this->assertSame('+628952175677', $fullSettings['providerSupport']['whatsappNumber']);
+
+        // Empty label should be preserved as '' so floating button renders icon-only circular style
+        $this->authedMutation($superAdmin, 'PUT', '/api/settings', [
+            'providerSupport' => [
+                'whatsappEnabled' => true,
+                'whatsappNumber' => '+628952175677',
+                'label' => '',
+                'defaultMessage' => 'Halo tim support, mohon bantuannya.',
+            ],
+        ])->assertStatus(200);
+
+        $iconOnly = $this->authedGet($brandAdmin, '/api/support-contact')
+            ->assertStatus(200)
+            ->json();
+        $this->assertTrue($iconOnly['enabled']);
+        $this->assertSame('', $iconOnly['label']);
+        $this->assertSame('', DB::table('provider_support_settings')->where('id', 1)->value('label'));
+
+        // Also auto-correct "+62 0895-2175-677" double-prefix typo cleanly
+        $this->authedMutation($superAdmin, 'PUT', '/api/settings', [
+            'providerSupport' => [
+                'whatsappEnabled' => false,
+                'whatsappNumber' => '+62 0895-2175-677',
+                'label' => 'Bantuan Teknis',
+                'defaultMessage' => 'Halo tim support, mohon bantuannya.',
+            ],
+        ])->assertStatus(200);
+
+        $disabled = $this->authedGet($brandAdmin, '/api/support-contact')
+            ->assertStatus(200)
+            ->json();
+        $this->assertFalse($disabled['enabled']);
+        $this->assertSame('+628952175677', DB::table('provider_support_settings')->where('id', 1)->value('whatsappNumber'));
+        $this->assertSame('628952175677', DB::table('provider_support_settings')->where('id', 1)->value('normalizedWhatsappNumber'));
+    }
 }

@@ -49,8 +49,11 @@ export default defineConfig({
                     if (id.includes('/leaflet/')) {
                         return 'maps-vendor';
                     }
-                    if (id.includes('/jspdf/') || id.includes('/qrcode/')) {
-                        return 'pdf-qr-vendor';
+                    if (id.includes('/jspdf/')) {
+                        return 'pdf-vendor';
+                    }
+                    if (id.includes('/qrcode/')) {
+                        return 'qr-vendor';
                     }
                     if (id.includes('/lucide-react/')) {
                         return 'icons-vendor';

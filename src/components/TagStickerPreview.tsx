@@ -5,7 +5,7 @@ import {
   type TagLayer,
   type TagLayoutTemplate,
 } from '../utils/tagLayoutTemplate';
-import { createQrCodeDataUrl, getQrCodePayload, type BatchItem, type TagItem } from '../utils/pdfGenerator';
+import { createQrCodeDataUrl, getQrCodePayload, type BatchItem, type TagItem } from '../utils/qrHelper';
 
 export const PT_TO_MM = 25.4 / 72; // 0.352778 mm per pt
 

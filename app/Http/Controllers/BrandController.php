@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\MediaStorageService;
 use App\Services\RbacService;
 use App\Services\SecurityHardeningService;
 use App\Services\TrashService;
@@ -60,6 +61,7 @@ class BrandController extends Controller
         if (!$logoCheck['valid']) {
             return response()->json(['error' => $logoCheck['error'] ?? 'Format logo brand tidak valid.'], 400);
         }
+        $storedLogo = MediaStorageService::storeIfDataUri($logoCheck['value'], 'brands');
 
         $scope = $this->brandScope($request);
         $authUser = $this->authUser($request);
@@ -88,7 +90,7 @@ class BrandController extends Controller
         DB::table('brands')->insert([
             'id' => $cleanId,
             'name' => $cleanName,
-            'logo' => $logoCheck['value'],
+            'logo' => $storedLogo,
             'ownerId' => $finalOwnerId,
             'description' => $safeDesc,
             'businessType' => $businessType,
@@ -99,7 +101,7 @@ class BrandController extends Controller
         return response()->json([
             'id' => $cleanId,
             'name' => $cleanName,
-            'logo' => $logoCheck['value'],
+            'logo' => $storedLogo,
             'ownerId' => $finalOwnerId,
             'ownerName' => $ownerName,
             'ownerEmail' => $ownerEmail,
@@ -135,7 +137,7 @@ class BrandController extends Controller
             if (!$logoCheck['valid']) {
                 return response()->json(['error' => $logoCheck['error'] ?? 'Format logo brand tidak valid.'], 400);
             }
-            $nextLogo = $logoCheck['value'];
+            $nextLogo = MediaStorageService::storeIfDataUri($logoCheck['value'], 'brands');
         }
 
         $rawOwnerId = array_key_exists('ownerId', $b) ? $b['ownerId'] : $existing->ownerId;

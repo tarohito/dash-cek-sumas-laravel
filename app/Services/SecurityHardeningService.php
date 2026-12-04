@@ -329,7 +329,11 @@ class SecurityHardeningService
             return ['valid' => false, 'value' => null, 'error' => 'Ukuran gambar melebihi batas maksimal (2 MB).'];
         }
 
-        if (str_starts_with($trimmed, '/assets/') && !str_contains($trimmed, '..') && !preg_match('/[\s<>\'"`]/', $trimmed)) {
+        if (
+            (str_starts_with($trimmed, '/assets/') || str_starts_with($trimmed, '/uploads/media/'))
+            && !str_contains($trimmed, '..')
+            && !preg_match('/[\s<>\'"`]/', $trimmed)
+        ) {
             return ['valid' => true, 'value' => $trimmed];
         }
 
