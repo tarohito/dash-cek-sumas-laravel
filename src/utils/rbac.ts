@@ -92,12 +92,12 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     permissions: [
       { key: 'batches.view', label: 'Lihat Batch & Serial Tag', description: 'Membuka daftar batch, detail serial tag, dan riwayat audit batch.' },
       { key: 'batches.create', label: 'Buat Batch Tag Baru', description: 'Menerbitkan batch serial tag & kode PIN baru.' },
-      { key: 'batches.allocate', label: 'Alokasi Proyek Fisik (B2B)', description: 'Mengalokasikan, menyunting, atau membatalkan alokasi serial tag ke proyek (khusus brand/batch B2B).' },
+      { key: 'batches.allocate', label: 'Alokasi Proyek Fisik (B2B)', description: 'Mengalokasikan, menyunting, memindahkan proyek (reassign PIN), melepas alokasi tag, serta mengelola daftar atribut material & garansi (khusus brand/batch B2B).' },
       { key: 'batches.redirect_url', label: 'Ubah URL & Kebijakan QR', description: 'Mengubah URL tujuan pengalihan QR, PIN wajib, dan pelacakan GPS.' },
       { key: 'batches.suspend', label: 'Suspend / Pulihkan Batch', description: 'Menangguhkan sementara atau mengaktifkan kembali status batch.' },
       { key: 'batches.download', label: 'Unduh Data Batch (PDF & CSV)', description: 'Mengunduh lembar cetak stiker PDF dan mengekspor seluruh serial tag & PIN (CSV/Excel) batch (bawaan khusus Super Admin).' },
       { key: 'batches.layout_edit', label: 'Edit Layout Tag & Template Cetak', description: 'Membuka Editor Layout Tag, mengubah ukuran stiker/kertas, serta menyimpan atau menghapus template cetak (bawaan khusus Super Admin).' },
-      { key: 'batches.delete', label: 'Hapus Batch Tag', description: 'Menghapus permanen batch beserta seluruh serial tag di dalamnya.' },
+      { key: 'batches.delete', label: 'Hapus Batch & PIN Tag', description: 'Memindahkan batch maupun PIN terpilih ke Tempat Sampah (30 hari) serta memulihkan atau menghapus permanen dari Tempat Sampah.' },
     ],
   },
   {
@@ -106,8 +106,8 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     permissions: [
       { key: 'users.view', label: 'Lihat Daftar Pengguna', description: 'Membuka halaman daftar akun pengguna dan status akses.' },
       { key: 'users.manage', label: 'Kelola Pengguna & Reset Sandi', description: 'Membuat/edit akun pengguna non-Super Admin dan menyetujui permohonan reset sandi (matriks hak akses tetap khusus Super Admin).' },
-      { key: 'settings.view', label: 'Lihat Pengaturan Sistem', description: 'Membuka halaman pengaturan telemetri, anomali, dan cadangan.' },
-      { key: 'settings.manage', label: 'Ubah Pengaturan & Cadangan Data', description: 'Menyimpan konfigurasi sistem, unduh cadangan, dan pulihkan database.' },
+      { key: 'settings.view', label: 'Lihat Pengaturan Sistem', description: 'Membuka halaman pengaturan telemetri, anomali, bantuan WhatsApp, dan cadangan data.' },
+      { key: 'settings.manage', label: 'Ubah Pengaturan & Cadangan Data', description: 'Menyimpan konfigurasi sistem, kebijakan anomali, bantuan WhatsApp, unduh cadangan (.sql/.json), dan pulihkan database.' },
       { key: 'notifications.manage', label: 'Kelola Notifikasi Sistem', description: 'Menandai notifikasi dan menindaklanjuti peringatan sistem.' },
     ],
   },

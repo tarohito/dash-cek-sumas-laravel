@@ -14,6 +14,10 @@ class BrandController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        if (!$this->canAny($request, 'brands.view', 'brands.manage', 'sku.view', 'sku.manage', 'batches.view', 'batches.create', 'dashboard.view', 'scans.view', 'users.view', 'users.manage')) {
+            return $this->deny($request);
+        }
+
         $scope = $this->brandScope($request);
         $rows = DB::table('brands as b')
             ->leftJoin('users as u', 'u.id', '=', 'b.ownerId')

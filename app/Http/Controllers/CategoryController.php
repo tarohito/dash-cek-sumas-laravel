@@ -10,8 +10,12 @@ use Illuminate\Support\Facades\DB;
 
 class CategoryController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
+        if (!$this->canAny($request, 'categories.view', 'categories.manage', 'sku.view', 'sku.manage', 'dashboard.view', 'batches.view')) {
+            return $this->deny($request);
+        }
+
         $rows = DB::table('categories')->orderBy('level')->orderBy('createdAt')->orderBy('name')->get()
             ->map(function ($row) {
                 $arr = (array) $row;
