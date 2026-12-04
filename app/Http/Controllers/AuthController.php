@@ -95,34 +95,160 @@ class AuthController extends Controller
                 ->select(['id', 'name', 'email', 'role'])
                 ->where('status', 'Aktif')
                 ->orderByRaw("CASE WHEN role = 'Super Admin' THEN 1 ELSE 2 END, id ASC")
-                ->limit(3)
                 ->get();
 
-            $brands = DB::table('brands')->select(['ownerId', 'name'])->get();
+            $brands = DB::table('brands')->select(['ownerId', 'name', 'businessType'])->get();
             $brandsByOwner = [];
+            $b2bOwners = [];
             foreach ($brands as $b) {
                 $ownerId = (string) ($b->ownerId ?? '');
-                if ($ownerId !== '') {
-                    $brandsByOwner[$ownerId][] = $b->name;
+                if ($ownerId === '') {
+                    continue;
+                }
+                $brandsByOwner[$ownerId][] = $b->name;
+                if (($b->businessType ?? '') === 'B2B') {
+                    $b2bOwners[$ownerId] = $b2bOwners[$ownerId] ?? $b->name;
                 }
             }
 
-            $result = [];
+            $picked = [];
+            $pickedIds = [];
+
+            // 1. Super Admin
             foreach ($users as $u) {
-                $managed = isset($brandsByOwner[$u->id]) ? implode(', ', $brandsByOwner[$u->id]) : '';
-                $result[] = [
-                    'name' => $u->name,
-                    'email' => $u->email,
-                    'role' => $u->role === 'Super Admin'
-                        ? 'Super Admin'
-                        : 'Admin Brand' . ($managed !== '' ? " · ({$managed})" : ''),
-                ];
+                if (RbacService::normalizeRole($u->role ?? null) === 'Super Admin') {
+                    $picked[] = [
+                        'id' => (string) $u->id,
+                        'name' => (string) $u->name,
+                        'email' => (string) $u->email,
+                        'role' => 'Super Admin',
+                        'label' => 'Super Admin',
+                        'brands' => [],
+                        'presetKey' => 'super_admin',
+                    ];
+                    $pickedIds[(string) $u->id] = true;
+                    break;
+                }
             }
 
-            return response()->json($result);
+            // 2. Admin Brand B2B (e.g. Sumas)
+            foreach ($users as $u) {
+                $uid = (string) $u->id;
+                if (isset($pickedIds[$uid]) || RbacService::normalizeRole($u->role ?? null) === 'Super Admin') {
+                    continue;
+                }
+                if (isset($b2bOwners[$uid])) {
+                    $owned = $brandsByOwner[$uid] ?? [];
+                    $primaryBrand = $b2bOwners[$uid];
+                    $picked[] = [
+                        'id' => $uid,
+                        'name' => (string) $u->name,
+                        'email' => (string) $u->email,
+                        'role' => 'Admin Brand · (' . implode(', ', $owned) . ')',
+                        'label' => "Admin Brand {$primaryBrand}",
+                        'brands' => $owned,
+                        'presetKey' => 'admin_b2b',
+                    ];
+                    $pickedIds[$uid] = true;
+                    break;
+                }
+            }
+
+            // 3. Admin Brand Lain (Retail / lainnya)
+            foreach ($users as $u) {
+                $uid = (string) $u->id;
+                if (isset($pickedIds[$uid]) || RbacService::normalizeRole($u->role ?? null) === 'Super Admin') {
+                    continue;
+                }
+                $owned = $brandsByOwner[$uid] ?? [];
+                $managed = implode(', ', $owned);
+                $picked[] = [
+                    'id' => $uid,
+                    'name' => (string) $u->name,
+                    'email' => (string) $u->email,
+                    'role' => 'Admin Brand' . ($managed !== '' ? " · ({$managed})" : ''),
+                    'label' => 'Admin Brand Lain',
+                    'brands' => $owned,
+                    'presetKey' => 'admin_other',
+                ];
+                $pickedIds[$uid] = true;
+                break;
+            }
+
+            return response()->json($picked);
         } catch (\Throwable) {
             return response()->json([]);
         }
+    }
+
+    public function demoLogin(Request $request): JsonResponse
+    {
+        $originError = SessionAuthService::validateSameOriginAndCsrf($request, false);
+        if ($originError !== null) {
+            return response()->json([
+                'success' => false,
+                'error' => $originError,
+            ], 403);
+        }
+
+        if (!config('app.demo_accounts', false)) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Login cepat dinonaktifkan pada server ini.',
+            ], 403);
+        }
+
+        $userId = trim((string) $request->input('userId', ''));
+        $email = strtolower(trim((string) $request->input('email', '')));
+        $rememberMe = $request->has('rememberMe') ? (bool) $request->input('rememberMe') : true;
+
+        if ($userId === '' && $email === '') {
+            return response()->json([
+                'success' => false,
+                'error' => 'Pilih akun login cepat terlebih dahulu.',
+            ], 422);
+        }
+
+        $query = DB::table('users')->where('status', 'Aktif');
+        if ($userId !== '') {
+            $query->where('id', $userId);
+        } else {
+            $query->whereRaw('LOWER(email) = ?', [$email]);
+        }
+        $userRow = $query->first();
+
+        if (!$userRow) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Akun login cepat tidak ditemukan atau sedang nonaktif.',
+            ], 404);
+        }
+
+        $maxAgeSeconds = $rememberMe ? (30 * 24 * 3600) : (12 * 3600);
+        $token = SessionAuthService::createUserSession((string) $userRow->id, $maxAgeSeconds, $request);
+        $csrfToken = SessionAuthService::deriveCsrfTokenFromRawSession($token);
+
+        $safeUser = (array) $userRow;
+        unset($safeUser['password']);
+        $safeUser['role'] = RbacService::normalizeRole($safeUser['role'] ?? null);
+
+        $matrix = RbacService::getRbacMatrix();
+        $permissions = RbacService::getPermissionsForRole($safeUser['role'], $matrix);
+
+        $isHttps = SessionAuthService::isHttpsRequest($request);
+        $minutes = (int) ceil($maxAgeSeconds / 60);
+
+        return response()->json([
+            'success' => true,
+            'user' => $safeUser,
+            'permissions' => $permissions,
+            'matrix' => $matrix,
+            'csrfToken' => $csrfToken,
+        ])
+            ->header('X-Sumas-CSRF', $csrfToken)
+            ->cookie('sumas_session', $token, $minutes, '/', null, $isHttps, true, false, 'lax')
+            ->cookie('sumas_csrf', $csrfToken, $minutes, '/', null, $isHttps, false, false, 'lax')
+            ->cookie('sumas_logged_out', '', -1, '/', null, $isHttps, false, false, 'lax');
     }
 
     public function login(Request $request): JsonResponse

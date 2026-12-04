@@ -1124,4 +1124,91 @@ class SumasFullEndpointTest extends TestCase
         $this->assertSame('+628952175677', DB::table('provider_support_settings')->where('id', 1)->value('whatsappNumber'));
         $this->assertSame('628952175677', DB::table('provider_support_settings')->where('id', 1)->value('normalizedWhatsappNumber'));
     }
+
+    public function test_reassign_allocated_tags_to_existing_and_new_project(): void
+    {
+        $auth = $this->loginAs('kalinggajeandy3@gmail.com', 'SumasPass2026!');
+
+        $batch = DB::table('batches')->where('isB2B', 1)->first();
+        $this->assertNotNull($batch);
+
+        $availTags = DB::table('tags')
+            ->where('batchId', $batch->id)
+            ->where('status', 'Tersedia')
+            ->limit(4)
+            ->get();
+        $this->assertCount(4, $availTags);
+
+        // Allocate 2 tags to Proyek Asal A and 2 tags to Proyek Tujuan B
+        $this->authedMutation($auth, 'POST', '/api/batches/' . $batch->id . '/allocate', [
+            'tagIds' => [$availTags[0]->id, $availTags[1]->id],
+            'project' => 'Proyek Asal A',
+            'specs' => 'Material Asal A',
+            'codeType' => 'TYPE-A',
+            'warranty' => '3 Tahun',
+            'prodCode' => 'PRD-A',
+            'note' => 'Catatan A',
+        ])->assertStatus(200);
+
+        $this->authedMutation($auth, 'POST', '/api/batches/' . $batch->id . '/allocate', [
+            'tagIds' => [$availTags[2]->id, $availTags[3]->id],
+            'project' => 'Proyek Tujuan B',
+            'specs' => 'Material Tujuan B',
+            'codeType' => 'TYPE-B',
+            'warranty' => '5 Tahun',
+            'warrantyStartDate' => '2026-12-01',
+            'warrantyDurationValue' => 5,
+            'warrantyDurationUnit' => 'years',
+            'prodCode' => 'PRD-B',
+            'note' => 'Catatan B',
+        ])->assertStatus(200);
+
+        // 1. Reject no-op reassign to the same project
+        $this->authedMutation($auth, 'POST', '/api/batches/' . $batch->id . '/tags/reassign', [
+            'tagIds' => [$availTags[0]->id],
+            'targetProject' => 'Proyek Asal A',
+        ])->assertStatus(422);
+
+        // 2. Reassign 1 tag from Proyek Asal A -> existing Proyek Tujuan B (must inherit metadata of Proyek Tujuan B)
+        $resExisting = $this->authedMutation($auth, 'POST', '/api/batches/' . $batch->id . '/tags/reassign', [
+            'tagIds' => [$availTags[0]->id],
+            'targetProject' => 'proyek tujuan b',
+            'reason' => 'Revisi alokasi lapangan',
+        ])->assertStatus(200)->json();
+
+        $this->assertSame('existing', $resExisting['mode']);
+        $this->assertSame(1, $resExisting['movedCount']);
+        $this->assertSame('Proyek Tujuan B', $resExisting['targetProject']);
+
+        $movedTag = DB::table('tags')->where('id', $availTags[0]->id)->first();
+        $this->assertSame('Proyek Tujuan B', $movedTag->project);
+        $this->assertSame('Material Tujuan B', $movedTag->specs);
+        $this->assertSame('TYPE-B', $movedTag->codeType);
+        $this->assertSame('PRD-B', $movedTag->prodCode);
+        $this->assertSame('2026-12-01', $movedTag->warrantyStartDate);
+        $this->assertSame('2031-12-01', $movedTag->warrantyEndDate);
+
+        // 3. Reassign remaining tag of Proyek Asal A -> Brand-new Proyek Baru C (source project becomes empty)
+        $resNew = $this->authedMutation($auth, 'POST', '/api/batches/' . $batch->id . '/tags/reassign', [
+            'tagIds' => [$availTags[1]->id],
+            'targetProject' => 'Proyek Baru C',
+            'specs' => 'Material Baru C',
+            'codeType' => 'TYPE-C',
+            'warranty' => '2 Tahun',
+            'prodCode' => 'PRD-C',
+            'note' => 'Split proyek baru',
+        ])->assertStatus(200)->json();
+
+        $this->assertSame('new', $resNew['mode']);
+        $this->assertSame(1, $resNew['movedCount']);
+        $this->assertSame('Proyek Baru C', $resNew['targetProject']);
+
+        $this->assertSame(0, DB::table('tags')->where('batchId', $batch->id)->where('project', 'Proyek Asal A')->count());
+        $this->assertSame(3, DB::table('tags')->where('batchId', $batch->id)->where('project', 'Proyek Tujuan B')->count());
+        $this->assertSame(1, DB::table('tags')->where('batchId', $batch->id)->where('project', 'Proyek Baru C')->count());
+
+        $latestLog = DB::table('audit_logs')->where('batchId', $batch->batchId)->orderByDesc('id')->first();
+        $this->assertNotNull($latestLog);
+        $this->assertStringContainsString('Pindah proyek', (string) $latestLog->reason);
+    }
 }

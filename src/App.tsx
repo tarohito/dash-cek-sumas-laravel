@@ -40,6 +40,7 @@ import {
   TrendingUp,
   RefreshCw,
   FolderKanban,
+  ArrowRightLeft,
   ArrowUpRight,
   Plus,
   Image as ImageIcon,
@@ -134,6 +135,7 @@ import {
   ModalSummaryBanner,
 } from './components/AppModal';
 import { TagActionModal } from './components/TagActionModal';
+import { ReassignProjectModal, type ReassignProjectSubmitPayload } from './components/ReassignProjectModal';
 import { TagGridTile } from './components/TagGridTile';
 import { FloatingWhatsAppButton, type SupportContactConfig } from './components/FloatingWhatsAppButton';
 
@@ -1671,6 +1673,15 @@ export default function App() {
   } | null>(null);
   const [deleteTagsReason, setDeleteTagsReason] = useState('');
   const [isDeletingTags, setIsDeletingTags] = useState(false);
+
+  const [reassignTagsModal, setReassignTagsModal] = useState<Array<{
+    id: string;
+    pin: string;
+    tagNumber: string;
+    project?: string | null;
+  }> | null>(null);
+  const [isReassigningTags, setIsReassigningTags] = useState(false);
+  const [reassignTagsError, setReassignTagsError] = useState<string | null>(null);
   
   // STATE UNTUK MODAL ALOKASI BARU
   const [isAllocateModalOpen, setIsAllocateModalOpen] = useState(false);
@@ -1827,6 +1838,13 @@ export default function App() {
           }
           return;
         }
+        if (reassignTagsModal) {
+          if (!isReassigningTags) {
+            setReassignTagsModal(null);
+            setReassignTagsError(null);
+          }
+          return;
+        }
         if (tagActionModal) {
           if (!isDeletingTags) {
             setTagActionModal(null);
@@ -1927,6 +1945,8 @@ export default function App() {
     isEditUrlModalOpen,
     isDeleteModalOpen,
     isEditProjectModalOpen,
+    reassignTagsModal,
+    isReassigningTags,
     isDetailModalOpen,
     isDownloadingLayout,
     isDownloadingExcel,
@@ -3351,6 +3371,17 @@ export default function App() {
       };
     }
 
+    if (lowerReason.includes('pindah proyek')) {
+      const { prefix, note } = splitActionAndReason(rawReason);
+      return {
+        tone: 'update',
+        badgeLabel: 'Pindah Proyek',
+        badgeClass: badgeStyles.update,
+        headline: prefix,
+        note,
+      };
+    }
+
     if (lowerReason.includes('lepas alokasi')) {
       const { prefix, note } = splitActionAndReason(rawReason);
       const countMatch = prefix.match(/(\d+\s+PIN)/i);
@@ -3727,6 +3758,75 @@ export default function App() {
     if (tags.length === 0) return;
     setDeleteTagsReason('');
     setTagActionModal({ mode, tags });
+  };
+
+  const openReassignProjectModal = () => {
+    const tags = selectedTagsToAllocate
+      .map((id) => selectedTagMetaMap[id] || currentTags.find((t) => t.id === id))
+      .filter(Boolean)
+      .map((t: any) => ({
+        id: t.id,
+        pin: t.pin,
+        tagNumber: t.tagNumber,
+        project: t.project ?? null,
+      }));
+    if (tags.length === 0) return;
+    setReassignTagsError(null);
+    setReassignTagsModal(tags);
+  };
+
+  const handleConfirmReassignTags = async (payload: ReassignProjectSubmitPayload) => {
+    if (!activeBatch || !reassignTagsModal || reassignTagsModal.length === 0 || isReassigningTags) return;
+    const targetIds = reassignTagsModal.map((t) => t.id);
+
+    setIsReassigningTags(true);
+    setReassignTagsError(null);
+    try {
+      const res = await api.reassignBatchTags(activeBatch.id, {
+        tagIds: targetIds,
+        targetProject: payload.targetProject,
+        ...(payload.isNewProject
+          ? {
+              specs: payload.specs,
+              codeType: payload.codeType,
+              warranty: payload.warranty,
+              warrantyStartDate: payload.warrantyStartDate,
+              warrantyDurationValue: payload.warrantyDurationValue,
+              warrantyDurationUnit: payload.warrantyDurationUnit,
+              prodCode: payload.prodCode,
+              note: payload.note,
+            }
+          : {}),
+        reason: payload.reason,
+      });
+
+      const movedCount = typeof res?.movedCount === 'number' ? res.movedCount : targetIds.length;
+      const finalProject = res?.targetProject || payload.targetProject;
+
+      setReassignTagsModal(null);
+      setReassignTagsError(null);
+      setHoveredTagInfo(null);
+      clearTagSelections();
+
+      await Promise.all([
+        loadBatchDetailData(activeBatch.id, 1, tagSearch, tagProjectFilter),
+        api.getBatches().then((b) => { if (Array.isArray(b)) setBatches(b); }).catch(() => {}),
+        api.getAuditLogs().then((l) => { if (Array.isArray(l)) setAuditLogs(l); }).catch(() => {}),
+        api.getDashboardStats().then((s) => { if (s) setDashboardStats(s); }).catch(() => {}),
+      ]);
+
+      triggerAlert(
+        'PIN Berhasil Dipindahkan',
+        `${movedCount} PIN berhasil dipindahkan ke proyek "${finalProject}".`,
+        'success'
+      );
+    } catch (err: any) {
+      const msg = err?.message || 'Terjadi kesalahan saat memindahkan proyek PIN.';
+      setReassignTagsError(msg);
+      triggerAlert('Gagal Memindahkan Proyek', msg, 'error');
+    } finally {
+      setIsReassigningTags(false);
+    }
   };
 
   const handleConfirmTagAction = async () => {
@@ -4870,6 +4970,8 @@ export default function App() {
     clearTagSelections();
     setTagActionModal(null);
     setDeleteTagsReason('');
+    setReassignTagsModal(null);
+    setReassignTagsError(null);
     setTagProjectFilter('all');
     setTagsPage(1);
     setIsDetailModalOpen(true);
@@ -4889,6 +4991,8 @@ export default function App() {
     clearTagSelections();
     setTagActionModal(null);
     setDeleteTagsReason('');
+    setReassignTagsModal(null);
+    setReassignTagsError(null);
     setHoveredTagInfo(null);
     setActiveBatch(null);
   };
@@ -8658,13 +8762,27 @@ export default function App() {
                     {canDeleteBatch && hasAllocatedTabSelection && (
                       <ModalButton
                         variant="danger"
-                        disabled={isDeletingTags}
+                        disabled={isDeletingTags || isReassigningTags}
                         onClick={() => openTagActionConfirm(selectedTagKind === 'allocated' ? 'delete_allocated' : 'delete_available')}
                       >
                         <Trash2 size={14} className="shrink-0" />
                         <span>Hapus ({selectedTagsToAllocate.length})</span>
                       </ModalButton>
                     )}
+                    {hasAllocatedTabSelection &&
+                      selectedTagKind === 'allocated' &&
+                      canAllocateBatch &&
+                      isB2BBatch(activeBatch) &&
+                      activeBatch?.status !== 'Disuspend' && (
+                        <ModalButton
+                          variant="primary"
+                          disabled={isDeletingTags || isReassigningTags}
+                          onClick={openReassignProjectModal}
+                        >
+                          <ArrowRightLeft size={14} className="shrink-0" />
+                          <span>Pindah Proyek ({selectedTagsToAllocate.length})</span>
+                        </ModalButton>
+                      )}
                     {selectedTagKind !== 'allocated' && canAllocateBatch && isB2BBatch(activeBatch) && activeBatch?.status !== 'Disuspend' && activeTab === 'tags' && selectedTagsToAllocate.length > 0 && (
                       <ModalButton
                         variant="primary"
@@ -8681,6 +8799,41 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* MODAL PINDAH PROYEK 1-LANGKAH (SMART COMBOBOX) */}
+      {reassignTagsModal && activeBatch && reassignTagsModal.length > 0 && (() => {
+        const scannedCount = reassignTagsModal.filter((t) =>
+          scanPoints.some(
+            (sp) =>
+              (sp.latestTagId && t.tagNumber && sp.latestTagId === t.tagNumber) ||
+              (sp.pin && t.pin && sp.pin === t.pin && sp.batchId === activeBatch.batchId)
+          )
+        ).length;
+
+        return (
+          <ReassignProjectModal
+            isOpen
+            batchId={activeBatch.batchId}
+            tags={reassignTagsModal}
+            existingProjects={activeBatchProjects}
+            scannedCount={scannedCount}
+            materialSpecOptions={materialSpecOptions}
+            warrantyOptions={warrantyOptions}
+            isSavingProjectAttributes={isSavingProjectAttributes}
+            onUpdateMaterialSpecOptions={(next, meta) => handleUpdateMaterialSpecOptions(next, meta)}
+            onUpdateWarrantyOptions={(next, meta) => handleUpdateWarrantyOptions(next, meta)}
+            isSubmitting={isReassigningTags}
+            errorText={reassignTagsError}
+            onClose={() => {
+              if (!isReassigningTags) {
+                setReassignTagsModal(null);
+                setReassignTagsError(null);
+              }
+            }}
+            onConfirm={handleConfirmReassignTags}
+          />
+        );
+      })()}
 
       {/* MODAL KONFIRMASI BEFORE -> AFTER (LEPAS / HAPUS PIN AMAN) */}
       {tagActionModal && activeBatch && tagActionModal.tags.length > 0 && (() => {

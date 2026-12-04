@@ -36,6 +36,9 @@ class DatabaseBackupService
         $products = DB::table('products')->get()->map(fn ($r) => (array) $r)->all();
         $auditLogs = DB::table('audit_logs')->orderByDesc('id')->get()->map(fn ($r) => (array) $r)->all();
         $passwordResetRequests = DB::table('password_reset_requests')->get()->map(fn ($r) => (array) $r)->all();
+        $notifications = Schema::hasTable('notifications')
+            ? DB::table('notifications')->orderByDesc('createdAtTs')->get()->map(fn ($r) => (array) $r)->all()
+            : [];
         $readNotifications = DB::table('read_notifications')->get()->map(fn ($r) => (array) $r)->all();
         $systemSettings = DB::table('system_settings')->get()->map(fn ($r) => (array) $r)->all();
         $providerSupportSettings = Schema::hasTable('provider_support_settings')
@@ -76,6 +79,7 @@ class DatabaseBackupService
                 $brands,
                 $products,
                 $passwordResetRequests,
+                $notifications,
                 $readNotifications,
                 $categories,
                 $systemSettings,
@@ -111,6 +115,7 @@ class DatabaseBackupService
                 'totalProducts' => count($products),
                 'totalUsers' => count($users),
                 'totalAuditLogs' => count($auditLogs),
+                'totalNotifications' => count($notifications),
                 'totalTrashItems' => count($trashItems),
             ],
             'data' => [
@@ -124,6 +129,7 @@ class DatabaseBackupService
                 'users' => $users,
                 'auditLogs' => $auditLogs,
                 'passwordResetRequests' => $passwordResetRequests,
+                'notifications' => $notifications,
                 'readNotifications' => $readNotifications,
                 'trashItems' => $trashItems,
                 'providerSupportSettings' => $providerSupportSettings,
@@ -348,6 +354,58 @@ class DatabaseBackupService
                 }
             }
 
+            if (is_array($data['notifications'] ?? null) && Schema::hasTable('notifications')) {
+                DB::table('notifications')->delete();
+                $rows = [];
+                foreach ($data['notifications'] as $n) {
+                    if (!is_array($n) || empty($n['id'])) {
+                        continue;
+                    }
+                    $metaRaw = isset($n['metadata'])
+                        ? (is_string($n['metadata']) ? $n['metadata'] : json_encode($n['metadata'], JSON_UNESCAPED_UNICODE))
+                        : null;
+                    $rows[] = [
+                        'id' => $n['id'],
+                        'type' => $n['type'] ?? 'info',
+                        'severity' => $n['severity'] ?? 'info',
+                        'audience' => $n['audience'] ?? 'brand_scope',
+                        'targetUserId' => $n['targetUserId'] ?? null,
+                        'brandName' => $n['brandName'] ?? null,
+                        'brandId' => $n['brandId'] ?? null,
+                        'title' => $n['title'] ?? '',
+                        'subtitle' => $n['subtitle'] ?? null,
+                        'description' => $n['description'] ?? null,
+                        'entityType' => $n['entityType'] ?? null,
+                        'entityId' => $n['entityId'] ?? null,
+                        'status' => $n['status'] ?? 'info',
+                        'metadata' => $metaRaw,
+                        'dedupeKey' => $n['dedupeKey'] ?? null,
+                        'createdAtTs' => (int) ($n['createdAtTs'] ?? round(microtime(true) * 1000)),
+                    ];
+                }
+                foreach (array_chunk($rows, 200) as $chunk) {
+                    DB::table('notifications')->insert($chunk);
+                }
+            }
+
+            if (is_array($data['readNotifications'] ?? null) && Schema::hasTable('read_notifications')) {
+                DB::table('read_notifications')->delete();
+                $rows = [];
+                foreach ($data['readNotifications'] as $rn) {
+                    if (!is_array($rn) || empty($rn['userId']) || empty($rn['notificationId'])) {
+                        continue;
+                    }
+                    $rows[] = [
+                        'userId' => $rn['userId'],
+                        'notificationId' => $rn['notificationId'],
+                        'readAt' => $rn['readAt'] ?? RbacService::formatIndonesianTimestamp(),
+                    ];
+                }
+                foreach (array_chunk($rows, 200) as $chunk) {
+                    DB::table('read_notifications')->insert($chunk);
+                }
+            }
+
             if (is_array($data['trashItems'] ?? null) && Schema::hasTable('trash_items')) {
                 DB::table('trash_items')->delete();
                 $rows = [];
@@ -454,6 +512,7 @@ class DatabaseBackupService
         array $brands,
         array $products,
         array $passwordResetRequests,
+        array $notifications,
         array $readNotifications,
         array $categories,
         array $systemSettings,
@@ -497,11 +556,268 @@ class DatabaseBackupService
             return implode("\n\n", $chunks) . "\n";
         };
 
+        $schemaDdl = <<<'SQL'
+CREATE TABLE IF NOT EXISTS `batches` (
+  `id` VARCHAR(128) NOT NULL,
+  `batchId` VARCHAR(128) NOT NULL,
+  `date` VARCHAR(80) NOT NULL,
+  `project` TEXT NULL,
+  `sku` VARCHAR(200) NOT NULL,
+  `brand` VARCHAR(120) NOT NULL,
+  `qty` INT NOT NULL,
+  `specs` TEXT NULL,
+  `pinLength` INT NOT NULL,
+  `status` VARCHAR(40) NOT NULL,
+  `isB2B` TINYINT NOT NULL DEFAULT 0,
+  `redirectUrl` VARCHAR(500) NULL DEFAULT NULL,
+  `qrType` VARCHAR(20) NOT NULL DEFAULT 'dynamic',
+  `requirePin` TINYINT NOT NULL DEFAULT 1,
+  `enableGps` TINYINT NOT NULL DEFAULT 1,
+  PRIMARY KEY (`id`),
+  KEY `idx_batches_batchId` (`batchId`),
+  KEY `idx_batches_date` (`date`),
+  KEY `idx_batches_brand` (`brand`),
+  KEY `idx_batches_status` (`status`),
+  KEY `idx_batches_brand_date_id` (`brand`, `date`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `tags` (
+  `id` VARCHAR(128) NOT NULL,
+  `batchId` VARCHAR(128) NOT NULL,
+  `tagNumber` VARCHAR(128) NOT NULL,
+  `pin` VARCHAR(32) NOT NULL,
+  `status` VARCHAR(40) NOT NULL,
+  `project` VARCHAR(255) NULL,
+  `specs` TEXT NULL,
+  `codeType` VARCHAR(120) NULL,
+  `warranty` VARCHAR(120) NULL,
+  `warrantyStartDate` VARCHAR(16) NULL,
+  `warrantyEndDate` VARCHAR(16) NULL,
+  `warrantyDurationValue` INT NULL,
+  `warrantyDurationUnit` VARCHAR(16) NULL,
+  `prodCode` VARCHAR(120) NULL,
+  `note` TEXT NULL,
+  `allocatedAt` VARCHAR(80) NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_tags_batchId` (`batchId`),
+  KEY `idx_tags_tagNumber` (`tagNumber`),
+  KEY `idx_tags_pin` (`pin`),
+  KEY `idx_tags_status` (`status`),
+  KEY `idx_tags_search` (`batchId`, `status`, `tagNumber`),
+  KEY `idx_tags_batch_status_project` (`batchId`, `status`, `project`),
+  KEY `idx_tags_batch_status_alloc` (`batchId`, `status`, `allocatedAt`),
+  KEY `idx_tags_batch_prod_id` (`batchId`, `prodCode`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `scan_points` (
+  `id` VARCHAR(128) NOT NULL,
+  `city` VARCHAR(120) NOT NULL,
+  `province` VARCHAR(120) NOT NULL,
+  `venue` VARCHAR(255) NULL,
+  `lat` DOUBLE NOT NULL,
+  `lng` DOUBLE NOT NULL,
+  `totalScans` INT NOT NULL,
+  `todayScans` INT NOT NULL,
+  `brand` VARCHAR(120) NOT NULL,
+  `productType` VARCHAR(200) NULL,
+  `batchId` VARCHAR(128) NULL,
+  `latestTagId` VARCHAR(128) NULL,
+  `pin` VARCHAR(32) NULL,
+  `latestTime` VARCHAR(80) NULL,
+  `isB2B` TINYINT NOT NULL DEFAULT 0,
+  `status` VARCHAR(40) NOT NULL DEFAULT 'valid',
+  `anomalyReason` TEXT NULL,
+  `deviceInfo` VARCHAR(255) NULL,
+  `scanHistory` LONGTEXT NULL,
+  `createdAt` VARCHAR(80) NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_scan_points_brand` (`brand`),
+  KEY `idx_scan_points_tagId` (`latestTagId`),
+  KEY `idx_scan_points_pin` (`pin`),
+  KEY `idx_scan_points_status` (`status`),
+  KEY `idx_scan_points_batchId` (`batchId`),
+  KEY `idx_scan_points_brand_status` (`brand`, `status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `scan_activities` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `rangeType` VARCHAR(16) NOT NULL,
+  `label` VARCHAR(64) NOT NULL,
+  `fullDate` VARCHAR(120) NOT NULL,
+  `scans` INT NOT NULL,
+  `valid` INT NOT NULL,
+  `topBrand` VARCHAR(120) NOT NULL,
+  `sortOrder` INT NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_scan_activities_range` (`rangeType`, `sortOrder`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `audit_logs` (
+  `id` BIGINT NOT NULL,
+  `batchId` VARCHAR(128) NOT NULL,
+  `timestamp` VARCHAR(80) NOT NULL,
+  `user` VARCHAR(120) NOT NULL,
+  `reason` TEXT NOT NULL,
+  `changes` LONGTEXT NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_audit_logs_batchId` (`batchId`),
+  KEY `idx_audit_logs_batch_id` (`batchId`, `id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `users` (
+  `id` VARCHAR(128) NOT NULL,
+  `name` VARCHAR(120) NOT NULL,
+  `username` VARCHAR(80) NULL,
+  `email` VARCHAR(160) NOT NULL,
+  `phone` VARCHAR(40) NULL,
+  `role` VARCHAR(64) NOT NULL,
+  `avatar` LONGTEXT NULL,
+  `status` VARCHAR(32) NOT NULL DEFAULT 'Aktif',
+  `createdAt` VARCHAR(80) NULL,
+  `password` VARCHAR(255) NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_users_username` (`username`),
+  KEY `idx_users_email` (`email`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `brands` (
+  `id` VARCHAR(128) NOT NULL,
+  `name` VARCHAR(120) NOT NULL,
+  `logo` LONGTEXT NULL,
+  `ownerId` VARCHAR(128) NOT NULL,
+  `description` TEXT NULL,
+  `businessType` VARCHAR(32) NOT NULL DEFAULT 'Retail',
+  `status` VARCHAR(32) NOT NULL,
+  `createdAt` VARCHAR(80) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_brands_ownerId` (`ownerId`),
+  KEY `idx_brands_name` (`name`),
+  KEY `idx_brands_status` (`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `products` (
+  `id` VARCHAR(128) NOT NULL,
+  `brandId` VARCHAR(128) NULL,
+  `brandName` VARCHAR(120) NOT NULL,
+  `sku` VARCHAR(200) NOT NULL,
+  `category` VARCHAR(360) NULL,
+  `isB2B` TINYINT NOT NULL DEFAULT 0,
+  `description` TEXT NULL,
+  `createdAt` VARCHAR(80) NULL,
+  `skuCode` VARCHAR(80) NULL,
+  `image` LONGTEXT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_products_brandId` (`brandId`),
+  KEY `idx_products_brandName` (`brandName`),
+  KEY `idx_products_sku` (`sku`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `password_reset_requests` (
+  `id` VARCHAR(128) NOT NULL,
+  `userId` VARCHAR(128) NULL,
+  `requestedAt` VARCHAR(80) NOT NULL,
+  `status` VARCHAR(32) NOT NULL DEFAULT 'Menunggu',
+  `actionNote` TEXT NULL,
+  `createdAtTs` BIGINT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_pr_userId` (`userId`),
+  KEY `idx_pr_created` (`createdAtTs`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `notifications` (
+  `id` VARCHAR(128) NOT NULL,
+  `type` VARCHAR(40) NOT NULL,
+  `severity` VARCHAR(20) NOT NULL DEFAULT 'info',
+  `audience` VARCHAR(32) NOT NULL DEFAULT 'brand_scope',
+  `targetUserId` VARCHAR(128) NULL,
+  `brandName` VARCHAR(120) NULL,
+  `brandId` VARCHAR(128) NULL,
+  `title` VARCHAR(255) NOT NULL,
+  `subtitle` VARCHAR(255) NULL,
+  `description` TEXT NULL,
+  `entityType` VARCHAR(64) NULL,
+  `entityId` VARCHAR(128) NULL,
+  `status` VARCHAR(40) NOT NULL DEFAULT 'info',
+  `metadata` LONGTEXT NULL,
+  `dedupeKey` VARCHAR(191) NULL,
+  `createdAtTs` BIGINT NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_notifications_created` (`createdAtTs`),
+  KEY `idx_notifications_audience` (`audience`, `createdAtTs`),
+  KEY `idx_notifications_entity` (`entityType`, `entityId`),
+  KEY `idx_notifications_dedupe` (`dedupeKey`, `createdAtTs`),
+  KEY `idx_notifications_brand_created` (`brandName`, `createdAtTs`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `read_notifications` (
+  `userId` VARCHAR(128) NOT NULL,
+  `notificationId` VARCHAR(128) NOT NULL,
+  `readAt` VARCHAR(80) NOT NULL,
+  PRIMARY KEY (`userId`, `notificationId`),
+  KEY `idx_read_notifications_user` (`userId`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `categories` (
+  `id` VARCHAR(128) NOT NULL,
+  `name` VARCHAR(120) NOT NULL,
+  `parentId` VARCHAR(128) NULL,
+  `level` INT NOT NULL,
+  `createdAt` VARCHAR(80) NOT NULL,
+  `specSchema` LONGTEXT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_categories_parent` (`parentId`),
+  KEY `idx_categories_level` (`level`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `system_settings` (
+  `key` VARCHAR(128) NOT NULL,
+  `value` LONGTEXT NOT NULL,
+  `updatedAt` VARCHAR(80) NOT NULL,
+  PRIMARY KEY (`key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `provider_support_settings` (
+  `id` TINYINT UNSIGNED NOT NULL,
+  `whatsappEnabled` TINYINT(1) NOT NULL DEFAULT 0,
+  `whatsappNumber` VARCHAR(32) NOT NULL DEFAULT '',
+  `normalizedWhatsappNumber` VARCHAR(20) NOT NULL DEFAULT '',
+  `label` VARCHAR(60) NOT NULL DEFAULT '',
+  `defaultMessage` VARCHAR(320) NOT NULL DEFAULT 'Halo Tim Layanan, saya membutuhkan bantuan terkait dashboard.',
+  `updatedBy` VARCHAR(120) NULL,
+  `updatedAt` VARCHAR(80) NOT NULL DEFAULT '',
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `trash_items` (
+  `id` VARCHAR(128) NOT NULL,
+  `entityType` VARCHAR(40) NOT NULL,
+  `entityId` VARCHAR(128) NOT NULL,
+  `title` VARCHAR(255) NOT NULL,
+  `subtitle` VARCHAR(255) NULL,
+  `brandName` VARCHAR(120) NULL,
+  `brandId` VARCHAR(128) NULL,
+  `deletedById` VARCHAR(128) NULL,
+  `deletedByName` VARCHAR(120) NOT NULL,
+  `deletedAt` VARCHAR(80) NOT NULL,
+  `deletedAtTs` BIGINT NOT NULL,
+  `expiresAtTs` BIGINT NOT NULL,
+  `itemCount` INT NOT NULL DEFAULT 1,
+  `payload` LONGTEXT NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_trash_entity_type` (`entityType`),
+  KEY `idx_trash_entity_id` (`entityId`),
+  KEY `idx_trash_brand` (`brandName`),
+  KEY `idx_trash_deleted_at` (`deletedAtTs`),
+  KEY `idx_trash_expires_at` (`expiresAtTs`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+SQL;
+
         $blocks = array_filter([
             '-- SUMAS DATABASE BACKUP (MySQL / MariaDB - phpMyAdmin Ready)',
             "-- Dibuat pada: {$backupDate}",
             'SET NAMES utf8mb4;',
             'SET FOREIGN_KEY_CHECKS = 0;',
+            $schemaDdl,
             $insertBlocks('batches', ['id', 'batchId', 'date', 'project', 'sku', 'brand', 'qty', 'specs', 'pinLength', 'status', 'isB2B', 'redirectUrl', 'qrType', 'requirePin', 'enableGps'], $batches),
             $insertBlocks('tags', ['id', 'batchId', 'tagNumber', 'pin', 'status', 'project', 'specs', 'codeType', 'warranty', 'warrantyStartDate', 'warrantyEndDate', 'warrantyDurationValue', 'warrantyDurationUnit', 'prodCode', 'note', 'allocatedAt'], $tags),
             $insertBlocks('scan_points', ['id', 'city', 'province', 'venue', 'lat', 'lng', 'totalScans', 'todayScans', 'brand', 'productType', 'batchId', 'latestTagId', 'pin', 'latestTime', 'isB2B', 'status', 'anomalyReason', 'deviceInfo', 'scanHistory', 'createdAt'], $scanPoints),
@@ -511,6 +827,7 @@ class DatabaseBackupService
             $insertBlocks('brands', ['id', 'name', 'logo', 'ownerId', 'description', 'businessType', 'status', 'createdAt'], $brands),
             $insertBlocks('products', ['id', 'brandId', 'brandName', 'sku', 'category', 'isB2B', 'description', 'createdAt', 'skuCode', 'image'], $products),
             $insertBlocks('password_reset_requests', ['id', 'userId', 'requestedAt', 'status', 'actionNote', 'createdAtTs'], $passwordResetRequests),
+            $insertBlocks('notifications', ['id', 'type', 'severity', 'audience', 'targetUserId', 'brandName', 'brandId', 'title', 'subtitle', 'description', 'entityType', 'entityId', 'status', 'metadata', 'dedupeKey', 'createdAtTs'], $notifications),
             $insertBlocks('read_notifications', ['userId', 'notificationId', 'readAt'], $readNotifications),
             $insertBlocks('categories', ['id', 'name', 'parentId', 'level', 'createdAt', 'specSchema'], $categories),
             $insertBlocks('system_settings', ['key', 'value', 'updatedAt'], $systemSettings),

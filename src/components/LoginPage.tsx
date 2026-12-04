@@ -46,7 +46,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [resetSuccessMessage, setResetSuccessMessage] = useState('');
   const [resetErrorMessage, setResetErrorMessage] = useState('');
   const [isSubmittingReset, setIsSubmittingReset] = useState(false);
-  const [demoAccounts, setDemoAccounts] = useState<Array<{ name?: string; role: string; email: string }>>([]);
+  const [demoAccounts, setDemoAccounts] = useState<Array<{
+    id?: string;
+    name?: string;
+    role: string;
+    label?: string;
+    brands?: string[];
+    presetKey?: string;
+    email: string;
+  }>>([]);
+  const [quickLoginEmail, setQuickLoginEmail] = useState<string | null>(null);
   const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -65,6 +74,42 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   }, []);
 
   const currentYear = new Date().getFullYear();
+
+  const handleQuickLogin = async (acc: { id?: string; email: string }) => {
+    if (isSubmitting || quickLoginEmail) return;
+    setErrorMessage('');
+    setQuickLoginEmail(acc.email);
+    try {
+      const res = await apiFetch('/api/auth/demo-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: acc.id,
+          email: acc.email,
+          rememberMe,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success || !data?.user) {
+        setErrorMessage(data?.error || 'Gagal masuk menggunakan login cepat.');
+        return;
+      }
+      if (data.csrfToken) {
+        setCsrfToken(data.csrfToken);
+      }
+      onLoginSuccess({
+        user: data.user,
+        permissions: data.permissions,
+        matrix: data.matrix,
+        csrfToken: data.csrfToken,
+        rememberMe,
+      });
+    } catch {
+      setErrorMessage('Tidak dapat terhubung ke server. Pastikan server aktif.');
+    } finally {
+      setQuickLoginEmail(null);
+    }
+  };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -335,39 +380,43 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </button>
                 </form>
 
-                {/* Daftar Akun Terdaftar (hanya aktif jika APP_DEMO_ACCOUNTS=true di server) */}
+                {/* Login Cepat 1-Klik (aktif di environment dev/staging via APP_DEMO_ACCOUNTS) */}
                 {demoAccounts.length > 0 && (
                   <div className="pt-4 border-t border-slate-100 dark:border-zinc-800 space-y-2.5">
                     <div className="flex items-center justify-between text-[11px] text-slate-400 dark:text-zinc-500">
-                      <span className="font-semibold text-slate-500 dark:text-zinc-400">Akun Terdaftar</span>
-                      <span>Klik untuk isi email</span>
+                      <span className="font-semibold text-slate-500 dark:text-zinc-400">Login Cepat</span>
+                      <span>Masuk langsung 1 klik</span>
                     </div>
-                    <div className="divide-y divide-slate-100 dark:divide-zinc-800/80 rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/40 overflow-hidden">
-                      {demoAccounts.map((acc) => (
-                        <button
-                          key={acc.email}
-                          type="button"
-                          onClick={() => {
-                            setIdentifier(acc.email);
-                            setPassword('');
-                            setErrorMessage('');
-                            passwordInputRef.current?.focus();
-                          }}
-                          className="w-full px-3.5 py-2.5 text-left hover:bg-white dark:hover:bg-zinc-900 transition-colors flex items-center justify-between gap-3 cursor-pointer group"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-slate-700 dark:text-zinc-200">
-                              {acc.role}
+                    <div className="space-y-2">
+                      {demoAccounts.map((acc) => {
+                        const isBusyThis = quickLoginEmail === acc.email;
+                        const isAnyBusy = isSubmitting || Boolean(quickLoginEmail);
+                        const subtitle =
+                          Array.isArray(acc.brands) && acc.brands.length > 0
+                            ? `${acc.name || acc.email} · ${acc.brands.join(', ')}`
+                            : `${acc.name || ''} · ${acc.email}`.replace(/^\s*·\s*/, '');
+                        return (
+                          <button
+                            key={acc.id || acc.email}
+                            type="button"
+                            disabled={isAnyBusy}
+                            onClick={() => handleQuickLogin(acc)}
+                            className="w-full px-4 py-2.5 rounded-2xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 hover:border-[#c28e62]/60 disabled:opacity-50 disabled:cursor-not-allowed transition-all active:scale-[0.99] flex items-center justify-between gap-3 text-left cursor-pointer group"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-slate-800 dark:text-zinc-100 group-hover:text-[#b07d53] dark:group-hover:text-[#d4a379] transition-colors truncate">
+                                {acc.label || acc.role}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-zinc-400 truncate mt-0.5">
+                                {subtitle}
+                              </div>
                             </div>
-                            <div className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 truncate">
-                              {acc.email}
-                            </div>
-                          </div>
-                          <span className="text-[11px] font-medium text-[#b07d53] dark:text-[#d4a379] opacity-80 group-hover:opacity-100 whitespace-nowrap shrink-0">
-                            Pilih
-                          </span>
-                        </button>
-                      ))}
+                            <span className="h-7 px-3 rounded-full bg-[#c28e62]/10 text-[#b07d53] dark:text-[#d4a379] text-[11px] font-semibold inline-flex items-center justify-center whitespace-nowrap shrink-0">
+                              {isBusyThis ? 'Memproses...' : 'Masuk'}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}

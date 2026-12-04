@@ -17,7 +17,7 @@ Gunakan ikon hanya ketika ikon membantu membedakan jenis aksi secara visual dala
 2. **Transfer / Ekspor / Impor Berkas:** `Download` (`Unduh`, `Unduh Database`), `Upload` (`Pilih Berkas`).
 3. **Sinkronisasi / Pemulihan / Pelepasan:** `RefreshCw` (`Segarkan Data`, `Segarkan`, `Muat Ulang`), `RotateCcw` (`Pulihkan Terpilih`, `Lepas dari Proyek`, `Muat Ulang Halaman`).
 4. **Aksi Destruktif di Toolbar / Bulk Action Bar:** `Trash2` (`Kosongkan`, `Hapus Permanen`, `Hapus (N)`).
-5. **Aksi Utilitas Spesifik & Toggle Visual:** `Sliders` (`Layout Tag`), `MapPin` (`Buka/Tutup Maps`), `FolderKanban` (`Alokasikan ke Proyek`), `Copy`/`Check` (`Salin Sandi`/`Salin Pesan`), `KeyRound` (`Ganti Sandi`), `Sparkles` (`Acak Sandi`), `CheckCheck` (`Tandai semua`).
+5. **Aksi Utilitas Spesifik & Toggle Visual:** `Sliders` (`Layout Tag`), `MapPin` (`Buka/Tutup Maps`), `FolderKanban` (`Alokasikan ke Proyek`), `ArrowRightLeft` (`Pindah Proyek`), `Copy`/`Check` (`Salin Sandi`/`Salin Pesan`), `KeyRound` (`Ganti Sandi`), `Sparkles` (`Acak Sandi`), `CheckCheck` (`Tandai semua`).
 
 ### Wajib TANPA Ikon (Teks Bersih)
 Hindari ikon yang tidak menambah informasi dan justru membuat tombol terasa penuh:

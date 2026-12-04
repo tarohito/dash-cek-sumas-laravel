@@ -172,6 +172,30 @@ export const api = {
     return parseApiResponse(res, 'Gagal melepas alokasi PIN terpilih');
   },
 
+  async reassignBatchTags(
+    batchId: string,
+    payload: {
+      tagIds: string[];
+      targetProject: string;
+      specs?: string;
+      codeType?: string;
+      warranty?: string;
+      warrantyStartDate?: string | null;
+      warrantyDurationValue?: number | null;
+      warrantyDurationUnit?: string | null;
+      prodCode?: string;
+      note?: string;
+      reason?: string;
+    }
+  ): Promise<any> {
+    const res = await apiFetch(`/api/batches/${encodeURIComponent(batchId)}/tags/reassign`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return parseApiResponse(res, 'Gagal memindahkan proyek PIN terpilih');
+  },
+
   async updateProject(batchId: string, payload: Record<string, unknown>): Promise<any> {
     const res = await apiFetch(`/api/batches/${encodeURIComponent(batchId)}/projects`, {
       method: 'PUT',

@@ -23,6 +23,7 @@ Route::middleware('throttle:api-global')->group(function () {
     // Public Auth & QR Verification Endpoints
     Route::get('/auth/me', [AuthController::class, 'me']);
     Route::get('/auth/demo-accounts', [AuthController::class, 'demoAccounts']);
+    Route::post('/auth/demo-login', [AuthController::class, 'demoLogin'])->middleware('throttle:auth-login');
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:auth-login');
     Route::post('/auth/logout', [AuthController::class, 'logout']);
 
@@ -57,6 +58,7 @@ Route::middleware('throttle:api-global')->group(function () {
         Route::get('/batches/{id}/summary', [BatchController::class, 'summary']);
         Route::post('/batches/{id}/tags/delete', [BatchController::class, 'deleteTags']);
         Route::post('/batches/{id}/tags/deallocate', [BatchController::class, 'deallocateTags']);
+        Route::post('/batches/{id}/tags/reassign', [BatchController::class, 'reassignTags']);
         Route::patch('/batches/{id}/redirect-url', [BatchController::class, 'updateRedirectUrl']);
         Route::post('/batches/{id}/allocate', [BatchController::class, 'allocate']);
         Route::post('/batches/{id}/deallocate', [BatchController::class, 'deallocate']);

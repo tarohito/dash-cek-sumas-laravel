@@ -1507,4 +1507,312 @@ class BatchController extends Controller
             'summary' => $summary,
         ]);
     }
+
+    public function reassignTags(Request $request, string $id): JsonResponse
+    {
+        if (!$this->can($request, 'batches.allocate')) {
+            return $this->deny($request);
+        }
+
+        $decodedId = urldecode($id);
+        $batch = DB::table('batches')
+            ->where('id', $decodedId)
+            ->orWhere('batchId', $decodedId)
+            ->first();
+        if (!$batch) {
+            return response()->json(['error' => 'Batch tidak ditemukan.'], 404);
+        }
+        if ($denied = RbacService::assertBrandAccess($this->brandScope($request), $batch->brand)) {
+            return $denied;
+        }
+        if (!RbacService::isBrandB2B($batch->brand, $batch->isB2B)) {
+            return response()->json(['error' => 'Operasi pindah proyek hanya berlaku untuk brand/batch B2B.'], 403);
+        }
+        if (($batch->status ?? '') === 'Disuspend') {
+            return response()->json(['error' => 'Batch yang sedang disuspend tidak dapat memindahkan alokasi proyek.'], 403);
+        }
+
+        $rawIds = $request->input('tagIds');
+        if (!is_array($rawIds) || count($rawIds) === 0) {
+            return response()->json(['error' => 'Pilih minimal satu PIN teralokasi yang akan dipindahkan.'], 422);
+        }
+        if (count($rawIds) > 500) {
+            return response()->json(['error' => 'Maksimal 500 PIN dapat dipindahkan dalam satu kali tindakan.'], 422);
+        }
+
+        $tagIds = array_values(array_unique(array_filter(array_map(
+            fn ($v) => SecurityHardeningService::sanitizeStringInput((string) $v, 160),
+            $rawIds
+        ))));
+        if (count($tagIds) === 0) {
+            return response()->json(['error' => 'Daftar ID tag tidak valid.'], 422);
+        }
+
+        $b = $request->all();
+        $rawTargetProject = SecurityHardeningService::sanitizeStringInput((string) ($b['targetProject'] ?? ''), 200);
+        if ($rawTargetProject === '') {
+            return response()->json(['error' => 'Nama proyek tujuan wajib diisi.'], 422);
+        }
+        $reason = SecurityHardeningService::sanitizeStringInput((string) ($b['reason'] ?? ''), 240);
+
+        $tags = collect();
+        foreach (array_chunk($tagIds, 400) as $chunk) {
+            $tags = $tags->merge(
+                DB::table('tags')
+                    ->where('batchId', $batch->id)
+                    ->whereIn('id', $chunk)
+                    ->get()
+            );
+        }
+
+        if ($tags->count() !== count($tagIds)) {
+            return response()->json(['error' => 'Sebagian PIN tidak ditemukan pada batch ini.'], 404);
+        }
+
+        $nonAllocatedCount = 0;
+        foreach ($tags as $tag) {
+            $proj = trim((string) ($tag->project ?? ''));
+            if (($tag->status ?? '') !== 'Telah Digunakan' || $proj === '') {
+                $nonAllocatedCount++;
+            }
+        }
+        if ($nonAllocatedCount > 0) {
+            return response()->json([
+                'error' => "{$nonAllocatedCount} PIN tidak sedang teralokasi ke proyek.",
+            ], 422);
+        }
+
+        // Detect whether targetProject already exists in this batch (case-insensitive)
+        $existingTargetTag = DB::table('tags')
+            ->where('batchId', $batch->id)
+            ->where('status', 'Telah Digunakan')
+            ->whereNotNull('project')
+            ->whereRaw('LOWER(project) = ?', [mb_strtolower($rawTargetProject, 'UTF-8')])
+            ->first([
+                'project',
+                'specs',
+                'codeType',
+                'warranty',
+                'warrantyStartDate',
+                'warrantyEndDate',
+                'warrantyDurationValue',
+                'warrantyDurationUnit',
+                'prodCode',
+                'note',
+            ]);
+
+        $isExistingTarget = $existingTargetTag !== null;
+        $resolvedTargetProject = $isExistingTarget
+            ? trim((string) $existingTargetTag->project)
+            : $rawTargetProject;
+
+        // Filter tags that are actually moving (skip any already in targetProject)
+        $movingTags = $tags->filter(
+            fn ($tag) => mb_strtolower(trim((string) ($tag->project ?? '')), 'UTF-8') !== mb_strtolower($resolvedTargetProject, 'UTF-8')
+        )->values();
+
+        if ($movingTags->count() === 0) {
+            return response()->json([
+                'error' => "Seluruh PIN terpilih sudah berada di proyek \"{$resolvedTargetProject}\". Pilih proyek tujuan yang berbeda.",
+            ], 422);
+        }
+
+        $skippedSameProjectCount = $tags->count() - $movingTags->count();
+        $movingIds = $movingTags->pluck('id')->all();
+
+        $allocatedAt = RbacService::formatIndonesianTimestamp();
+        if ($isExistingTarget) {
+            $updatePayload = [
+                'status' => 'Telah Digunakan',
+                'project' => $resolvedTargetProject,
+                'specs' => trim((string) ($existingTargetTag->specs ?? '')) ?: '-',
+                'codeType' => trim((string) ($existingTargetTag->codeType ?? '')) ?: '-',
+                'warranty' => trim((string) ($existingTargetTag->warranty ?? '')) ?: '-',
+                'warrantyStartDate' => $existingTargetTag->warrantyStartDate ?? null,
+                'warrantyEndDate' => $existingTargetTag->warrantyEndDate ?? null,
+                'warrantyDurationValue' => $existingTargetTag->warrantyDurationValue ?? null,
+                'warrantyDurationUnit' => $existingTargetTag->warrantyDurationUnit ?? null,
+                'prodCode' => trim((string) ($existingTargetTag->prodCode ?? '')) ?: '-',
+                'note' => trim((string) ($existingTargetTag->note ?? '')) ?: '-',
+                'allocatedAt' => $allocatedAt,
+            ];
+        } else {
+            $safeSpecs = SecurityHardeningService::sanitizeStringInput($b['specs'] ?? '', 300);
+            if ($safeSpecs === '') {
+                return response()->json(['error' => 'Spesifikasi material wajib diisi untuk proyek baru.'], 422);
+            }
+            $warrantyResolved = WarrantyDateService::resolveFromRequest($b);
+            if (!$warrantyResolved['valid']) {
+                return response()->json(['error' => $warrantyResolved['error'] ?? 'Data garansi tidak valid.'], 422);
+            }
+            $updatePayload = [
+                'status' => 'Telah Digunakan',
+                'project' => $resolvedTargetProject,
+                'specs' => $safeSpecs,
+                'codeType' => SecurityHardeningService::sanitizeStringInput($b['codeType'] ?? '', 120) ?: '-',
+                'warranty' => $warrantyResolved['warranty'],
+                'warrantyStartDate' => $warrantyResolved['warrantyStartDate'],
+                'warrantyEndDate' => $warrantyResolved['warrantyEndDate'],
+                'warrantyDurationValue' => $warrantyResolved['warrantyDurationValue'],
+                'warrantyDurationUnit' => $warrantyResolved['warrantyDurationUnit'],
+                'prodCode' => SecurityHardeningService::sanitizeStringInput($b['prodCode'] ?? '', 120) ?: '-',
+                'note' => SecurityHardeningService::sanitizeStringInput($b['note'] ?? '', 500) ?: '-',
+                'allocatedAt' => $allocatedAt,
+            ];
+        }
+
+        // Compute before -> after counts for source & target projects
+        $movedBySource = [];
+        foreach ($movingTags as $t) {
+            $src = trim((string) ($t->project ?? ''));
+            $movedBySource[$src] = ($movedBySource[$src] ?? 0) + 1;
+        }
+
+        $projectChanges = [];
+        foreach ($movedBySource as $srcName => $removedQty) {
+            $curCount = (int) DB::table('tags')
+                ->where('batchId', $batch->id)
+                ->where('status', 'Telah Digunakan')
+                ->where('project', $srcName)
+                ->count();
+            $nextCount = max(0, $curCount - $removedQty);
+            $projectChanges[] = [
+                'field' => "Proyek {$srcName}",
+                'old' => "{$curCount} Tag",
+                'new' => $nextCount === 0 ? '0 Tag (Kosong)' : "{$nextCount} Tag",
+            ];
+        }
+
+        $targetBeforeCount = $isExistingTarget
+            ? (int) DB::table('tags')
+                ->where('batchId', $batch->id)
+                ->where('status', 'Telah Digunakan')
+                ->where('project', $resolvedTargetProject)
+                ->count()
+            : 0;
+        $movedCount = $movingTags->count();
+        $targetAfterCount = $targetBeforeCount + $movedCount;
+
+        $projectChanges[] = [
+            'field' => "Proyek {$resolvedTargetProject}",
+            'old' => $isExistingTarget ? "{$targetBeforeCount} Tag" : 'Proyek Baru (0 Tag)',
+            'new' => "{$targetAfterCount} Tag",
+        ];
+
+        $pins = $movingTags->pluck('pin')->filter()->values()->all();
+        $tagNumbers = $movingTags->pluck('tagNumber')->filter()->values()->all();
+        $samplePins = implode(', ', array_slice($pins ?: $tagNumbers, 0, 5)) . ($movedCount > 5 ? ', ...' : '');
+        $sourceSummary = implode(', ', array_keys($movedBySource));
+        $actorName = $this->actorLabel($request);
+        $summary = ['total' => 0, 'available' => 0, 'used' => 0];
+
+        $runReassign = function () use (
+            $batch,
+            $movingIds,
+            $updatePayload,
+            $movedCount,
+            $samplePins,
+            $sourceSummary,
+            $resolvedTargetProject,
+            $projectChanges,
+            $reason,
+            $actorName,
+            &$summary
+        ) {
+            DB::transaction(function () use (
+                $batch,
+                $movingIds,
+                $updatePayload,
+                $movedCount,
+                $samplePins,
+                $sourceSummary,
+                $resolvedTargetProject,
+                $projectChanges,
+                $reason,
+                $actorName,
+                &$summary
+            ) {
+                foreach (array_chunk($movingIds, 400) as $chunk) {
+                    DB::table('tags')
+                        ->where('batchId', $batch->id)
+                        ->where('status', 'Telah Digunakan')
+                        ->whereIn('id', $chunk)
+                        ->update($updatePayload);
+                }
+
+                self::syncBatchProjectColumn($batch->id);
+
+                $stats = DB::table('tags')
+                    ->where('batchId', $batch->id)
+                    ->selectRaw("COUNT(*) as total, SUM(CASE WHEN status = 'Tersedia' THEN 1 ELSE 0 END) as available, SUM(CASE WHEN status = 'Telah Digunakan' THEN 1 ELSE 0 END) as used")
+                    ->first();
+
+                $summary = [
+                    'total' => (int) ($stats->total ?? 0),
+                    'available' => (int) ($stats->available ?? 0),
+                    'used' => (int) ($stats->used ?? 0),
+                ];
+
+                $auditReason = $reason !== ''
+                    ? "Pindah proyek {$movedCount} PIN ke {$resolvedTargetProject}: {$reason}"
+                    : "Pindah proyek {$movedCount} PIN dari {$sourceSummary} ke {$resolvedTargetProject}";
+
+                $auditChanges = array_merge(
+                    [[
+                        'field' => 'Pindah Proyek PIN',
+                        'old' => $sourceSummary,
+                        'new' => "{$resolvedTargetProject} ({$movedCount} PIN: {$samplePins})",
+                    ]],
+                    $projectChanges
+                );
+
+                DB::table('audit_logs')->insert([
+                    'id' => RbacService::nextAuditLogId(),
+                    'batchId' => $batch->batchId ?: $batch->id,
+                    'timestamp' => RbacService::formatIndonesianTimestamp(),
+                    'user' => $actorName,
+                    'reason' => mb_substr($auditReason, 0, 240),
+                    'changes' => json_encode($auditChanges, JSON_UNESCAPED_UNICODE),
+                ]);
+            });
+        };
+
+        try {
+            \Illuminate\Support\Facades\Cache::lock("batch_reassign:{$batch->id}", 5)->block(3, $runReassign);
+        } catch (\Throwable) {
+            $runReassign();
+        }
+
+        $authUser = $this->authUser($request);
+        $notifDesc = "{$movedCount} PIN ({$samplePins}) dipindahkan dari {$sourceSummary} ke \"{$resolvedTargetProject}\""
+            . ($reason !== '' ? " · Alasan: {$reason}" : '.');
+        NotificationService::createNotification([
+            'type' => 'edit',
+            'severity' => 'info',
+            'audience' => 'brand_scope',
+            'brandName' => $batch->brand,
+            'actorUserId' => $authUser['id'] ?? null,
+            'title' => "Pindah {$movedCount} PIN ke {$resolvedTargetProject} · {$batch->batchId}",
+            'subtitle' => "Oleh {$actorName}",
+            'description' => $notifDesc,
+            'entityType' => 'batch',
+            'entityId' => $batch->batchId,
+            'status' => 'edited',
+            'dedupeKey' => "batch-reassign-tags:{$batch->batchId}:" . sha1(implode(',', $movingIds) . '|' . $resolvedTargetProject . '|' . time()),
+            'metadata' => [
+                'user' => $actorName,
+                'batchId' => $batch->batchId,
+                'brand' => $batch->brand,
+            ],
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'mode' => $isExistingTarget ? 'existing' : 'new',
+            'movedCount' => $movedCount,
+            'skippedSameProjectCount' => $skippedSameProjectCount,
+            'targetProject' => $resolvedTargetProject,
+            'summary' => $summary,
+        ]);
+    }
 }
