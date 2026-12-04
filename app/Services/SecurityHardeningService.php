@@ -248,6 +248,16 @@ class SecurityHardeningService
         return false;
     }
 
+    public static function defaultQrRedirectUrl(): string
+    {
+        $configured = trim((string) config('app.qr_default_redirect_url', 'https://cek.sumas.id/'));
+        if ($configured !== '' && preg_match('/^https?:\/\//i', $configured)) {
+            return $configured;
+        }
+
+        return 'https://cek.sumas.id/';
+    }
+
     /**
      * @return array{valid: bool, url: string, error?: string}
      */

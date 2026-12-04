@@ -54,6 +54,10 @@ return [
 
     'url' => env('APP_URL', 'http://localhost'),
 
+    'qr_default_redirect_url' => env('QR_DEFAULT_REDIRECT_URL', 'https://cek.sumas.id/'),
+
+    'demo_accounts' => (bool) env('APP_DEMO_ACCOUNTS', false),
+
     /*
     |--------------------------------------------------------------------------
     | Application Timezone

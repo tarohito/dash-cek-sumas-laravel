@@ -320,7 +320,7 @@ class TrashService
                     'pinLength' => (int) ($batch['pinLength'] ?? 8),
                     'status' => $batch['status'] ?? 'Aktif',
                     'isB2B' => !empty($batch['isB2B']) ? 1 : 0,
-                    'redirectUrl' => $batch['redirectUrl'] ?? 'https://cek.sumas.id/',
+                    'redirectUrl' => $batch['redirectUrl'] ?? SecurityHardeningService::defaultQrRedirectUrl(),
                     'qrType' => $batch['qrType'] ?? 'dynamic',
                     'requirePin' => array_key_exists('requirePin', $batch) ? (!empty($batch['requirePin']) ? 1 : 0) : 1,
                     'enableGps' => array_key_exists('enableGps', $batch) ? (!empty($batch['enableGps']) ? 1 : 0) : 1,

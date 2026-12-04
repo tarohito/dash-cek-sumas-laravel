@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Eye,
   EyeOff,
@@ -47,6 +47,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [resetErrorMessage, setResetErrorMessage] = useState('');
   const [isSubmittingReset, setIsSubmittingReset] = useState(false);
   const [demoAccounts, setDemoAccounts] = useState<Array<{ name?: string; role: string; email: string }>>([]);
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -283,6 +284,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                         className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500"
                       />
                       <input
+                        ref={passwordInputRef}
                         id="login-password"
                         type={showPassword ? 'text' : 'password'}
                         autoComplete="current-password"
@@ -333,44 +335,39 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </button>
                 </form>
 
-                {/* Informasi Akun Login Sementara (klik untuk isi otomatis) */}
+                {/* Daftar Akun Terdaftar (hanya aktif jika APP_DEMO_ACCOUNTS=true di server) */}
                 {demoAccounts.length > 0 && (
                   <div className="pt-4 border-t border-slate-100 dark:border-zinc-800 space-y-2.5">
                     <div className="flex items-center justify-between text-[11px] text-slate-400 dark:text-zinc-500">
                       <span className="font-semibold text-slate-500 dark:text-zinc-400">Akun Terdaftar</span>
-                      <span>Klik untuk isi otomatis</span>
+                      <span>Klik untuk isi email</span>
                     </div>
                     <div className="divide-y divide-slate-100 dark:divide-zinc-800/80 rounded-xl border border-slate-200/80 dark:border-zinc-800 bg-slate-50/60 dark:bg-zinc-950/40 overflow-hidden">
-                      {demoAccounts.map((acc) => {
-                        const isRina =
-                          (acc.name || '').toLowerCase().includes('rina') ||
-                          (acc.email || '').toLowerCase().startsWith('rina');
-                        const accountPassword = isRina ? 'rinawijaya01' : 'SumasPass2026!';
-                        return (
-                          <button
-                            key={acc.email}
-                            type="button"
-                            onClick={() => {
-                              setIdentifier(acc.email);
-                              setPassword(accountPassword);
-                              setErrorMessage('');
-                            }}
-                            className="w-full px-3.5 py-2.5 text-left hover:bg-white dark:hover:bg-zinc-900 transition-colors flex items-center justify-between gap-3 cursor-pointer group"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold text-slate-700 dark:text-zinc-200">
-                                {acc.role}
-                              </div>
-                              <div className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 truncate">
-                                {acc.email} · Sandi: {accountPassword}
-                              </div>
+                      {demoAccounts.map((acc) => (
+                        <button
+                          key={acc.email}
+                          type="button"
+                          onClick={() => {
+                            setIdentifier(acc.email);
+                            setPassword('');
+                            setErrorMessage('');
+                            passwordInputRef.current?.focus();
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left hover:bg-white dark:hover:bg-zinc-900 transition-colors flex items-center justify-between gap-3 cursor-pointer group"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-700 dark:text-zinc-200">
+                              {acc.role}
                             </div>
-                            <span className="text-[11px] font-medium text-[#b07d53] dark:text-[#d4a379] opacity-80 group-hover:opacity-100 whitespace-nowrap shrink-0">
-                              Gunakan
-                            </span>
-                          </button>
-                        );
-                      })}
+                            <div className="text-[11px] font-mono text-slate-500 dark:text-zinc-400 truncate">
+                              {acc.email}
+                            </div>
+                          </div>
+                          <span className="text-[11px] font-medium text-[#b07d53] dark:text-[#d4a379] opacity-80 group-hover:opacity-100 whitespace-nowrap shrink-0">
+                            Pilih
+                          </span>
+                        </button>
+                      ))}
                     </div>
                   </div>
                 )}

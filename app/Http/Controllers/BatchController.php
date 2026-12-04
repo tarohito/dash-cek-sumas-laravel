@@ -88,7 +88,7 @@ class BatchController extends Controller
             $row['availableCount'] = $tc ? (int) $tc->available_count : 0;
             $row['usedCount'] = $tc ? (int) $tc->used_count : 0;
             $row['isB2B'] = (bool) ($row['isB2B'] ?? false);
-            $row['redirectUrl'] = $row['redirectUrl'] ?: 'https://cek.sumas.id/';
+            $row['redirectUrl'] = $row['redirectUrl'] ?: SecurityHardeningService::defaultQrRedirectUrl();
             $row['qrType'] = $row['qrType'] ?: 'dynamic';
             $row['requirePin'] = $row['requirePin'] === null ? true : (bool) $row['requirePin'];
             $row['enableGps'] = $row['enableGps'] === null ? true : (bool) $row['enableGps'];
@@ -130,12 +130,13 @@ class BatchController extends Controller
         $pinFormat = 'alphanumeric';
         $isB2B = !empty($b['isB2B']) ? 1 : 0;
 
-        $urlCheck = SecurityHardeningService::validateHttpUrl($b['redirectUrl'] ?? '', true, 'https://cek.sumas.id/');
+        $defaultRedirectUrl = SecurityHardeningService::defaultQrRedirectUrl();
+        $urlCheck = SecurityHardeningService::validateHttpUrl($b['redirectUrl'] ?? '', true, $defaultRedirectUrl);
         if (!$urlCheck['valid']) {
             return response()->json(['error' => $urlCheck['error'] ?? 'URL pengalihan QR tidak valid.'], 400);
         }
 
-        $redirectUrl = $urlCheck['url'] ?: 'https://cek.sumas.id/';
+        $redirectUrl = $urlCheck['url'] ?: $defaultRedirectUrl;
         $qrType = ($b['qrType'] ?? '') === 'static' ? 'static' : 'dynamic';
         $requirePin = (isset($b['requirePin']) && ($b['requirePin'] === false || $b['requirePin'] === 0 || $b['requirePin'] === '0')) ? 0 : 1;
         $enableGps = (isset($b['enableGps']) && ($b['enableGps'] === false || $b['enableGps'] === 0 || $b['enableGps'] === '0')) ? 0 : 1;
@@ -519,7 +520,7 @@ class BatchController extends Controller
         }
 
         $body = $request->all();
-        $newUrl = $batch->redirectUrl ?: 'https://cek.sumas.id/';
+        $newUrl = $batch->redirectUrl ?: SecurityHardeningService::defaultQrRedirectUrl();
         if (array_key_exists('redirectUrl', $body)) {
             $urlCheck = SecurityHardeningService::validateHttpUrl($body['redirectUrl'], false);
             if (!$urlCheck['valid']) {
@@ -738,7 +739,10 @@ class BatchController extends Controller
         }
 
         $decodedId = urldecode($id);
-        $batch = DB::table('batches')->where('id', $decodedId)->first(['id', 'brand', 'isB2B']);
+        $batch = DB::table('batches')
+            ->where('id', $decodedId)
+            ->orWhere('batchId', $decodedId)
+            ->first(['id', 'batchId', 'brand', 'isB2B']);
         if (!$batch) {
             return response()->json(['error' => 'Batch tidak ditemukan'], 404);
         }
@@ -753,7 +757,7 @@ class BatchController extends Controller
         $trimmedOld = SecurityHardeningService::sanitizeStringInput($b['oldProjectName'] ?? '', 200);
         $trimmedNew = SecurityHardeningService::sanitizeStringInput($b['newProjectName'] ?? '', 200);
         if ($trimmedOld === '' || $trimmedNew === '') {
-            return response()->json(['error' => 'Nama proyek lama dan baru wajib diisi'], 400);
+            return response()->json(['error' => 'Nama proyek lama dan baru wajib diisi.'], 422);
         }
 
         $warrantyResolved = WarrantyDateService::resolveFromRequest($b);
@@ -761,25 +765,189 @@ class BatchController extends Controller
             return response()->json(['error' => $warrantyResolved['error'] ?? 'Data garansi tidak valid.'], 422);
         }
 
-        DB::table('tags')
-            ->where('batchId', $decodedId)
-            ->where('project', $trimmedOld)
-            ->update([
-                'project' => $trimmedNew,
-                'specs' => SecurityHardeningService::sanitizeStringInput($b['specs'] ?? '', 300) ?: '-',
-                'codeType' => SecurityHardeningService::sanitizeStringInput($b['codeType'] ?? '', 120) ?: '-',
-                'warranty' => $warrantyResolved['warranty'],
-                'warrantyStartDate' => $warrantyResolved['warrantyStartDate'],
-                'warrantyEndDate' => $warrantyResolved['warrantyEndDate'],
-                'warrantyDurationValue' => $warrantyResolved['warrantyDurationValue'],
-                'warrantyDurationUnit' => $warrantyResolved['warrantyDurationUnit'],
-                'prodCode' => SecurityHardeningService::sanitizeStringInput($b['prodCode'] ?? '', 120) ?: '-',
-                'note' => SecurityHardeningService::sanitizeStringInput($b['note'] ?? '', 500) ?: '-',
+        $existingQuery = DB::table('tags')
+            ->where('batchId', $batch->id)
+            ->where('status', 'Telah Digunakan')
+            ->where('project', $trimmedOld);
+
+        $existingCount = (int) (clone $existingQuery)->count();
+        if ($existingCount === 0) {
+            return response()->json(['error' => 'Proyek alokasi tidak ditemukan pada batch ini.'], 404);
+        }
+
+        $sampleTag = (clone $existingQuery)->first([
+            'project',
+            'specs',
+            'codeType',
+            'warranty',
+            'warrantyStartDate',
+            'warrantyEndDate',
+            'prodCode',
+            'note',
+        ]);
+
+        // Prevent silent merge when renaming to another project name that already exists in the same batch
+        if (mb_strtolower($trimmedOld, 'UTF-8') !== mb_strtolower($trimmedNew, 'UTF-8')) {
+            $duplicateExists = DB::table('tags')
+                ->where('batchId', $batch->id)
+                ->where('status', 'Telah Digunakan')
+                ->whereNotNull('project')
+                ->whereRaw('LOWER(project) = ?', [mb_strtolower($trimmedNew, 'UTF-8')])
+                ->exists();
+
+            if ($duplicateExists) {
+                return response()->json([
+                    'error' => "Nama proyek \"{$trimmedNew}\" sudah digunakan pada batch ini. Gunakan nama proyek yang berbeda agar data tidak saling menimpa.",
+                ], 422);
+            }
+        }
+
+        $nextSpecs = SecurityHardeningService::sanitizeStringInput($b['specs'] ?? '', 300) ?: '-';
+        $nextCodeType = SecurityHardeningService::sanitizeStringInput($b['codeType'] ?? '', 120) ?: '-';
+        $nextProdCode = SecurityHardeningService::sanitizeStringInput($b['prodCode'] ?? '', 120) ?: '-';
+        $nextNote = SecurityHardeningService::sanitizeStringInput($b['note'] ?? '', 500) ?: '-';
+        $reason = SecurityHardeningService::sanitizeStringInput((string) ($b['reason'] ?? ''), 240);
+
+        $formatDateShort = static function (?string $iso): string {
+            if (!$iso || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $iso, $m)) {
+                return (string) ($iso ?? '');
+            }
+            $months = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+            $mo = (int) $m[2];
+
+            return (int) $m[3] . ' ' . ($months[$mo] ?? $m[2]) . ' ' . $m[1];
+        };
+
+        $formatWarrantySummary = static function (?string $label, ?string $start, ?string $end) use ($formatDateShort): string {
+            $cleanLabel = trim((string) ($label ?? ''));
+            if ($cleanLabel === '') {
+                $cleanLabel = '-';
+            }
+            if ($start && $end) {
+                return "{$cleanLabel} ({$formatDateShort($start)} - {$formatDateShort($end)})";
+            }
+
+            return $cleanLabel;
+        };
+
+        $changes = [];
+        if ($trimmedOld !== $trimmedNew) {
+            $changes[] = ['field' => 'Nama Proyek', 'old' => $trimmedOld, 'new' => $trimmedNew];
+        }
+        $prevSpecs = trim((string) ($sampleTag->specs ?? '')) ?: '-';
+        if ($prevSpecs !== $nextSpecs) {
+            $changes[] = ['field' => 'Spesifikasi Material', 'old' => $prevSpecs, 'new' => $nextSpecs];
+        }
+        $prevCodeType = trim((string) ($sampleTag->codeType ?? '')) ?: '-';
+        if ($prevCodeType !== $nextCodeType) {
+            $changes[] = ['field' => 'Kode + Type', 'old' => $prevCodeType, 'new' => $nextCodeType];
+        }
+        $prevProdCode = trim((string) ($sampleTag->prodCode ?? '')) ?: '-';
+        if ($prevProdCode !== $nextProdCode) {
+            $changes[] = ['field' => 'Kode Produksi', 'old' => $prevProdCode, 'new' => $nextProdCode];
+        }
+        $prevWarrantySummary = $formatWarrantySummary(
+            $sampleTag->warranty ?? '-',
+            $sampleTag->warrantyStartDate ?? null,
+            $sampleTag->warrantyEndDate ?? null
+        );
+        $nextWarrantySummary = $formatWarrantySummary(
+            $warrantyResolved['warranty'],
+            $warrantyResolved['warrantyStartDate'],
+            $warrantyResolved['warrantyEndDate']
+        );
+        if ($prevWarrantySummary !== $nextWarrantySummary) {
+            $changes[] = ['field' => 'Masa Garansi', 'old' => $prevWarrantySummary, 'new' => $nextWarrantySummary];
+        }
+        $prevNote = trim((string) ($sampleTag->note ?? '')) ?: '-';
+        if ($prevNote !== $nextNote) {
+            $changes[] = ['field' => 'Catatan', 'old' => $prevNote, 'new' => $nextNote];
+        }
+        if (count($changes) === 0) {
+            $changes[] = ['field' => 'Pembaruan Data Proyek', 'old' => $trimmedOld, 'new' => $trimmedNew];
+        }
+
+        $actorName = $this->actorLabel($request);
+        $updatedCount = 0;
+
+        DB::transaction(function () use (
+            $batch,
+            $trimmedOld,
+            $trimmedNew,
+            $nextSpecs,
+            $nextCodeType,
+            $nextProdCode,
+            $nextNote,
+            $warrantyResolved,
+            $reason,
+            $changes,
+            $actorName,
+            &$updatedCount
+        ) {
+            $updatedCount = DB::table('tags')
+                ->where('batchId', $batch->id)
+                ->where('status', 'Telah Digunakan')
+                ->where('project', $trimmedOld)
+                ->update([
+                    'project' => $trimmedNew,
+                    'specs' => $nextSpecs,
+                    'codeType' => $nextCodeType,
+                    'warranty' => $warrantyResolved['warranty'],
+                    'warrantyStartDate' => $warrantyResolved['warrantyStartDate'],
+                    'warrantyEndDate' => $warrantyResolved['warrantyEndDate'],
+                    'warrantyDurationValue' => $warrantyResolved['warrantyDurationValue'],
+                    'warrantyDurationUnit' => $warrantyResolved['warrantyDurationUnit'],
+                    'prodCode' => $nextProdCode,
+                    'note' => $nextNote,
+                ]);
+
+            self::syncBatchProjectColumn($batch->id);
+
+            $auditReason = $reason !== ''
+                ? $reason
+                : "Pembaruan data alokasi proyek {$trimmedNew}";
+
+            DB::table('audit_logs')->insert([
+                'id' => RbacService::nextAuditLogId(),
+                'batchId' => $batch->batchId ?: $batch->id,
+                'timestamp' => RbacService::formatIndonesianTimestamp(),
+                'user' => $actorName,
+                'reason' => mb_substr($auditReason, 0, 240),
+                'changes' => json_encode($changes, JSON_UNESCAPED_UNICODE),
             ]);
+        });
 
-        self::syncBatchProjectColumn($decodedId);
+        $authUser = $this->authUser($request);
+        $fieldSummary = implode(', ', array_map(static fn ($c) => $c['field'], $changes));
+        $notifDesc = "Data proyek \"{$trimmedNew}\" ({$updatedCount} tag) diperbarui ({$fieldSummary})"
+            . ($reason !== '' ? " · Alasan: {$reason}" : '.');
 
-        return response()->json(['success' => true]);
+        NotificationService::createNotification([
+            'type' => 'edit',
+            'severity' => 'info',
+            'audience' => 'brand_scope',
+            'brandName' => $batch->brand,
+            'actorUserId' => $authUser['id'] ?? null,
+            'title' => "Edit Proyek {$trimmedNew} · {$batch->batchId}",
+            'subtitle' => "Oleh {$actorName}",
+            'description' => $notifDesc,
+            'entityType' => 'batch',
+            'entityId' => $batch->batchId,
+            'status' => 'edited',
+            'dedupeKey' => "batch-edit-project:{$batch->batchId}:" . sha1($trimmedOld . '|' . $trimmedNew . '|' . $fieldSummary . '|' . time()),
+            'metadata' => [
+                'user' => $actorName,
+                'batchId' => $batch->batchId,
+                'brand' => $batch->brand,
+            ],
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'updatedCount' => $updatedCount,
+            'projectName' => $trimmedNew,
+            'changes' => $changes,
+        ]);
     }
 
     public function update(Request $request, string $id): JsonResponse

@@ -6,6 +6,7 @@ import {
   type TagLayoutTemplate,
 } from '../utils/tagLayoutTemplate';
 import { createQrCodeDataUrl, getQrCodePayload, type BatchItem, type TagItem } from '../utils/qrHelper';
+import { DEFAULT_QR_REDIRECT_URL } from '../config/appConfig';
 
 export const PT_TO_MM = 25.4 / 72; // 0.352778 mm per pt
 
@@ -64,7 +65,7 @@ export const TagStickerPreview: React.FC<TagStickerPreviewProps> = ({
     brand: sampleBatch?.brand || 'SUMAS',
     qty: sampleBatch?.qty || 100,
     qrType: sampleBatch?.qrType || 'dynamic',
-    redirectUrl: sampleBatch?.redirectUrl || 'https://cek.sumas.id/',
+    redirectUrl: sampleBatch?.redirectUrl || DEFAULT_QR_REDIRECT_URL,
   };
 
   const batchSampleTag = (sampleBatch as any)?.sampleTag as Partial<TagItem> | undefined;

@@ -48,8 +48,9 @@ HTML;
             return response($html, 404)->header('Content-Type', 'text/html; charset=utf-8');
         }
 
-        $rawTarget = !empty(trim((string) $batch->redirectUrl)) ? trim((string) $batch->redirectUrl) : 'https://cek.sumas.id/';
-        $targetUrl = preg_match('/^https?:\/\//i', $rawTarget) ? $rawTarget : 'https://cek.sumas.id/';
+        $defaultTarget = SecurityHardeningService::defaultQrRedirectUrl();
+        $rawTarget = !empty(trim((string) $batch->redirectUrl)) ? trim((string) $batch->redirectUrl) : $defaultTarget;
+        $targetUrl = preg_match('/^https?:\/\//i', $rawTarget) ? $rawTarget : $defaultTarget;
         $settings = SecurityPolicyService::loadActiveSettings();
 
         $effectiveMode = ($batch && (int) $batch->enableGps === 0)

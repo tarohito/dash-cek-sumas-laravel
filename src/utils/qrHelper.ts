@@ -1,3 +1,5 @@
+import { DEFAULT_QR_REDIRECT_URL } from '../config/appConfig';
+
 export interface TagItem {
   id: string;
   batchId: string;
@@ -19,7 +21,7 @@ export interface BatchItem {
 }
 
 export function getQrCodePayload(batch: BatchItem, tag: TagItem): string {
-  const base = (batch.redirectUrl || 'https://cek.sumas.id/').trim();
+  const base = (batch.redirectUrl || DEFAULT_QR_REDIRECT_URL).trim();
   if (batch.qrType === 'static') {
     return base;
   }

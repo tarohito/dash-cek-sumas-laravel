@@ -11,6 +11,7 @@
     <meta property="og:description" content="Dashboard Monitoring Geolokasi Pemindaian &amp; Manajemen Tag Fisik Sumas" />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="sumas-default-qr-url" content="{{ \App\Services\SecurityHardeningService::defaultQrRedirectUrl() }}" />
     <script>
       (function() {
         try {

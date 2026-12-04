@@ -422,10 +422,11 @@ class ScanController extends Controller
             }
         }
 
+        $defaultTarget = SecurityHardeningService::defaultQrRedirectUrl();
         $rawTarget = ($batchRecord && !empty(trim((string) $batchRecord->redirectUrl)))
             ? trim((string) $batchRecord->redirectUrl)
-            : 'https://cek.sumas.id/';
-        $targetUrl = preg_match('/^https?:\/\//i', $rawTarget) ? $rawTarget : 'https://cek.sumas.id/';
+            : $defaultTarget;
+        $targetUrl = preg_match('/^https?:\/\//i', $rawTarget) ? $rawTarget : $defaultTarget;
         $sep = str_contains($targetUrl, '?') ? '&' : '?';
         $redirectUrl = $targetUrl . $sep
             . 'tag=' . urlencode($tagLookup)

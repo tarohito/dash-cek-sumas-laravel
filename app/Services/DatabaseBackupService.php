@@ -171,7 +171,7 @@ class DatabaseBackupService
                         'pinLength' => (int) ($b['pinLength'] ?? 8),
                         'status' => $b['status'] ?? 'Aktif',
                         'isB2B' => !empty($b['isB2B']) ? 1 : 0,
-                        'redirectUrl' => $b['redirectUrl'] ?? 'https://cek.sumas.id/',
+                        'redirectUrl' => $b['redirectUrl'] ?? SecurityHardeningService::defaultQrRedirectUrl(),
                         'qrType' => $b['qrType'] ?? 'dynamic',
                         'requirePin' => (isset($b['requirePin']) && ($b['requirePin'] === 0 || $b['requirePin'] === false)) ? 0 : 1,
                         'enableGps' => (isset($b['enableGps']) && ($b['enableGps'] === 0 || $b['enableGps'] === false)) ? 0 : 1,

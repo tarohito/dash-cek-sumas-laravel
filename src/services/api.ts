@@ -173,7 +173,7 @@ export const api = {
   },
 
   async updateProject(batchId: string, payload: Record<string, unknown>): Promise<any> {
-    const res = await apiFetch(`/api/batches/${batchId}/projects`, {
+    const res = await apiFetch(`/api/batches/${encodeURIComponent(batchId)}/projects`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

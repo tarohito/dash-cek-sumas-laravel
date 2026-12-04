@@ -123,6 +123,7 @@ import {
   type RoleName,
 } from './utils/rbac';
 import { createQrCodeDataUrl } from './utils/qrHelper';
+import { DEFAULT_QR_REDIRECT_URL } from './config/appConfig';
 import {
   AppModal,
   MODAL_INPUT_CLASS,
@@ -320,7 +321,7 @@ export default function App() {
   
   const [formQty, setFormQty] = useState('');
   const [formQrType, setFormQrType] = useState<'dynamic' | 'static'>('dynamic');
-  const [formRedirectUrl, setFormRedirectUrl] = useState('https://cek.sumas.id/');
+  const [formRedirectUrl, setFormRedirectUrl] = useState(DEFAULT_QR_REDIRECT_URL);
   const [formRequirePin, setFormRequirePin] = useState(true);
   const [formEnableGps, setFormEnableGps] = useState(true);
   const [isCreateBatchModalOpen, setIsCreateBatchModalOpen] = useState(false);
@@ -1820,8 +1821,10 @@ export default function App() {
           return;
         }
         if (isEditProjectModalOpen) {
-          setIsEditProjectModalOpen(false);
-          setProjectToEdit(null);
+          if (busyBatchAction !== 'edit_project') {
+            setIsEditProjectModalOpen(false);
+            setProjectToEdit(null);
+          }
           return;
         }
         if (tagActionModal) {
@@ -1964,7 +1967,7 @@ export default function App() {
     }
 
     const tag = hoveredTagInfo.tag;
-    const base = String(activeBatch.redirectUrl || 'https://cek.sumas.id/').trim();
+    const base = String(activeBatch.redirectUrl || DEFAULT_QR_REDIRECT_URL).trim();
     const payload = activeBatch.qrType === 'static'
       ? base
       : `${base.replace(/\/+$/, '')}${base.includes('?') ? '&' : '/?'}id=${encodeURIComponent(tag.tagNumber)}&pin=${encodeURIComponent(tag.pin)}`;
@@ -3413,9 +3416,16 @@ export default function App() {
     }
 
     const isProjectEdit = changes.some((c: any) =>
-      ['nama proyek', 'spesifikasi material', 'kode + type', 'masa garansi', 'pembaruan data proyek'].includes(
-        String(c?.field || '').toLowerCase()
-      )
+      [
+        'nama proyek',
+        'spesifikasi material',
+        'kode + type',
+        'kode / type',
+        'kode produksi',
+        'masa garansi',
+        'catatan',
+        'pembaruan data proyek',
+      ].includes(String(c?.field || '').toLowerCase())
     );
     if (isProjectEdit) {
       return {
@@ -3958,6 +3968,7 @@ export default function App() {
     errorText,
     validationHint,
     isSubmitDisabled,
+    isSubmitting,
     submitLabel,
   }: {
     mode: 'create' | 'edit';
@@ -3996,6 +4007,7 @@ export default function App() {
     errorText?: string | null;
     validationHint: { ok: boolean; text: string };
     isSubmitDisabled: boolean;
+    isSubmitting?: boolean;
     submitLabel: string;
   }) => {
     const inputCls = MODAL_INPUT_CLASS;
@@ -4006,6 +4018,7 @@ export default function App() {
       <AppModal
         isOpen
         onClose={onClose}
+        closeDisabled={isSubmitting}
         zIndexClass={zIndexClass}
         maxWidthClass="max-w-2xl"
         title={mode === 'edit' ? 'Edit Alokasi Proyek' : 'Alokasi Proyek'}
@@ -4027,13 +4040,14 @@ export default function App() {
               )}
             </div>
             <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
-              <ModalButton variant="secondary" onClick={onClose}>
+              <ModalButton variant="secondary" disabled={isSubmitting} onClick={onClose}>
                 Batal
               </ModalButton>
               <ModalButton
                 variant="primary"
+                isLoading={isSubmitting}
                 onClick={onSubmit}
-                disabled={isSubmitDisabled}
+                disabled={isSubmitDisabled || isSubmitting}
               >
                 <span>{submitLabel}</span>
               </ModalButton>
@@ -4179,13 +4193,17 @@ export default function App() {
         {mode === 'edit' && (
           <div>
             <label className={labelCls}>
-              Alasan Perubahan <span className="text-rose-500">*</span>
+              Alasan Perubahan{' '}
+              <span className="text-slate-400 dark:text-zinc-500 font-normal">
+                (opsional, tercatat di Riwayat)
+              </span>
             </label>
             <textarea
               rows={2}
+              maxLength={240}
               value={reasonValue || ''}
               onChange={(e) => onReasonChange?.(e.target.value)}
-              placeholder="Jelaskan alasan perubahan untuk riwayat audit..."
+              placeholder="Contoh: Revisi nama proyek, koreksi masa garansi, atau pembaruan catatan..."
               className={textareaCls}
             />
           </div>
@@ -4441,7 +4459,7 @@ export default function App() {
       pinFormat: 'alphanumeric' as const,
       status: 'Aktif', // Status batch aktif normal
       isB2B: isBrandB2B ? 1 : 0,
-      redirectUrl: (formRedirectUrl && formRedirectUrl.trim()) || 'https://cek.sumas.id/',
+      redirectUrl: (formRedirectUrl && formRedirectUrl.trim()) || DEFAULT_QR_REDIRECT_URL,
       qrType: formQrType || 'dynamic',
       requirePin: Boolean(formRequirePin),
       enableGps: Boolean(formEnableGps),
@@ -4488,7 +4506,7 @@ export default function App() {
       return;
     }
     setBatchToEditUrl(batch);
-    setEditRedirectUrlInput(batch.redirectUrl || 'https://cek.sumas.id/');
+    setEditRedirectUrlInput(batch.redirectUrl || DEFAULT_QR_REDIRECT_URL);
     setEditQrTypeInput(batch.qrType || 'dynamic');
     setEditRequirePinInput(batch.requirePin !== false);
     setEditEnableGpsInput(batch.enableGps !== false);
@@ -4521,7 +4539,7 @@ export default function App() {
         throw new Error('Protokol tidak valid');
       }
     } catch {
-      triggerAlert('Format URL Tidak Valid', 'Masukkan alamat URL tujuan yang valid (contoh: https://cek.sumas.id/).', 'error');
+      triggerAlert('Format URL Tidak Valid', `Masukkan alamat URL tujuan yang valid (contoh: ${DEFAULT_QR_REDIRECT_URL}).`, 'error');
       return;
     }
 
@@ -4753,13 +4771,29 @@ export default function App() {
   };
 
   const handleSaveEditProject = async () => {
-    if (!editProjectForm.name.trim() || !editProjectForm.reason.trim() || !activeBatch) return;
+    const trimmedNewName = editProjectForm.name.trim();
+    if (!trimmedNewName || !activeBatch) return;
+
+    const duplicateProject = activeBatchProjects.some(
+      (p: any) =>
+        String(p?.name || '').trim().toLowerCase() === trimmedNewName.toLowerCase() &&
+        String(p?.name || '').trim().toLowerCase() !== editProjectForm.oldProjectName.trim().toLowerCase()
+    );
+    if (duplicateProject) {
+      setEditProjectError(`Nama proyek "${trimmedNewName}" sudah digunakan pada batch ini.`);
+      return;
+    }
+
+    const lockKey = `edit_project:${activeBatch.id}:${editProjectForm.oldProjectName}`;
+    if (inFlightBatchActionsRef.current.has(lockKey)) return;
+    inFlightBatchActionsRef.current.add(lockKey);
+    setBusyBatchAction('edit_project');
     setEditProjectError(null);
 
     try {
-      await api.updateProject(activeBatch.id, {
+      const res = await api.updateProject(activeBatch.id, {
         oldProjectName: editProjectForm.oldProjectName,
-        newProjectName: editProjectForm.name.trim(),
+        newProjectName: trimmedNewName,
         specs: editProjectForm.specs.trim(),
         codeType: editProjectForm.codeType.trim(),
         warranty: editProjectForm.warranty.trim(),
@@ -4773,52 +4807,15 @@ export default function App() {
             ? editProjectForm.warrantyDurationUnit
             : null,
         prodCode: editProjectForm.prodCode.trim(),
-        note: editProjectForm.note.trim()
+        note: editProjectForm.note.trim(),
+        reason: editProjectForm.reason.trim() || undefined,
       });
 
-      const changes: any[] = [];
-      if (editProjectForm.oldProjectName !== editProjectForm.name.trim()) {
-        changes.push({ field: 'Nama Proyek', old: editProjectForm.oldProjectName, new: editProjectForm.name.trim() });
-      }
-      if ((projectToEdit?.specs || '-') !== (editProjectForm.specs.trim() || '-')) {
-        changes.push({ field: 'Spesifikasi Material', old: projectToEdit?.specs || '-', new: editProjectForm.specs.trim() || '-' });
-      }
-      if ((projectToEdit?.codeType || '-') !== (editProjectForm.codeType.trim() || '-')) {
-        changes.push({ field: 'Kode + Type', old: projectToEdit?.codeType || '-', new: editProjectForm.codeType.trim() || '-' });
-      }
-      const nextWarrantyEnd =
-        editProjectForm.warrantyStartDate && editProjectForm.warrantyDurationValue > 0
-          ? calculateWarrantyEndDate(
-              editProjectForm.warrantyStartDate,
-              editProjectForm.warrantyDurationValue,
-              editProjectForm.warrantyDurationUnit
-            )
-          : null;
-      const prevWarrantySummary = projectToEdit?.warrantyStartDate && projectToEdit?.warrantyEndDate
-        ? `${projectToEdit?.warranty || '-'} (${formatIsoDateShortId(projectToEdit.warrantyStartDate)} - ${formatIsoDateShortId(projectToEdit.warrantyEndDate)})`
-        : (projectToEdit?.warranty || '-');
-      const nextWarrantySummary = editProjectForm.warrantyStartDate && nextWarrantyEnd
-        ? `${editProjectForm.warranty.trim() || '-'} (${formatIsoDateShortId(editProjectForm.warrantyStartDate)} - ${formatIsoDateShortId(nextWarrantyEnd)})`
-        : (editProjectForm.warranty.trim() || '-');
-      if (prevWarrantySummary !== nextWarrantySummary) {
-        changes.push({ field: 'Masa Garansi', old: prevWarrantySummary, new: nextWarrantySummary });
-      }
-
-      if (changes.length === 0) {
-        changes.push({ field: 'Pembaruan Data Proyek', old: editProjectForm.oldProjectName, new: editProjectForm.name.trim() });
-      }
-
-      const newLog = {
-        id: Date.now(),
-        batchId: activeBatch.batchId,
-        timestamp: new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }),
-        user: currentUser?.name || currentRole,
-        reason: editProjectForm.reason.trim(),
-        changes
-      };
-      await api.createAuditLog(newLog);
-
-      const [freshBatches, freshLogs] = await Promise.all([api.getBatches(), api.getAuditLogs()]);
+      const [freshBatches, freshLogs] = await Promise.all([
+        api.getBatches(),
+        api.getAuditLogs(),
+        api.getDashboardStats().then((s) => { if (s) setDashboardStats(s); }).catch(() => {}),
+      ]);
       if (Array.isArray(freshBatches)) {
         setBatches(freshBatches);
         const updated = freshBatches.find((b: any) => b.id === activeBatch.id);
@@ -4826,19 +4823,22 @@ export default function App() {
       }
       if (Array.isArray(freshLogs)) setAuditLogs(freshLogs);
 
-      const targetFilter = tagProjectFilter === editProjectForm.oldProjectName ? editProjectForm.name.trim() : tagProjectFilter;
+      const targetFilter = tagProjectFilter === editProjectForm.oldProjectName ? trimmedNewName : tagProjectFilter;
       setTagProjectFilter(targetFilter);
 
       await loadBatchDetailData(
-        activeBatch.id, 
-        tagsPage, 
-        tagSearch, 
+        activeBatch.id,
+        tagsPage,
+        tagSearch,
         targetFilter
       );
 
+      const updatedCount = typeof res?.updatedCount === 'number' ? res.updatedCount : projectToEdit?.count;
       triggerAlert(
         'Data Proyek Diperbarui',
-        `Informasi proyek "${editProjectForm.name.trim()}" berhasil disimpan.`,
+        updatedCount
+          ? `Informasi proyek "${trimmedNewName}" (${updatedCount} tag) berhasil disimpan.`
+          : `Informasi proyek "${trimmedNewName}" berhasil disimpan.`,
         'success'
       );
 
@@ -4852,6 +4852,9 @@ export default function App() {
         err.message || 'Terjadi kesalahan sistem saat menyimpan perubahan proyek.',
         'error'
       );
+    } finally {
+      inFlightBatchActionsRef.current.delete(lockKey);
+      setBusyBatchAction(null);
     }
   };
 
@@ -7509,7 +7512,7 @@ export default function App() {
                 </label>
                 <input 
                   type="url"
-                  placeholder="https://cek.sumas.id/"
+                  placeholder={DEFAULT_QR_REDIRECT_URL}
                   value={formRedirectUrl}
                   onChange={(e) => setFormRedirectUrl(e.target.value)}
                   className="w-full bg-white dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 rounded-full px-5 py-2.5 text-xs sm:text-sm text-slate-800 dark:text-zinc-100 placeholder-slate-400 dark:placeholder-zinc-500 focus:outline-none focus:border-[#c28e62] transition-colors font-mono"
@@ -7586,7 +7589,7 @@ export default function App() {
                     type="url"
                     value={editRedirectUrlInput}
                     onChange={(e) => setEditRedirectUrlInput(e.target.value)}
-                    placeholder="https://cek.sumas.id/"
+                    placeholder={DEFAULT_QR_REDIRECT_URL}
                     className="w-full pl-10 pr-5 py-2.5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-slate-800 dark:text-zinc-100 text-xs sm:text-sm focus:outline-none focus:border-[#c28e62]"
                   />
                 </div>
@@ -7615,31 +7618,56 @@ export default function App() {
       )}
 
       {/* MODAL EDIT DATA PROYEK (DI AKSES DARI HALAMAN/TAB ALOKASI PROYEK) */}
-      {isEditProjectModalOpen && renderProjectFormModal({
-        mode: 'edit',
-        onClose: () => setIsEditProjectModalOpen(false),
-        onSubmit: handleSaveEditProject,
-        zIndexClass: 'z-[10006]',
-        summaryLabel: 'Proyek yang Diedit',
-        summaryTitle: projectToEdit?.name || '-',
-        tagCountText: `${projectToEdit?.count || 0} Tag`,
-        batchCode: activeBatch?.batchId,
-        projectName: editProjectForm.name,
-        onProjectNameChange: (val) => setEditProjectForm({ ...editProjectForm, name: val }),
-        specsRequired: false,
-        values: editProjectForm,
-        onChangeValues: (patch) => setEditProjectForm({ ...editProjectForm, ...patch }),
-        reasonValue: editProjectForm.reason,
-        onReasonChange: (val) => setEditProjectForm({ ...editProjectForm, reason: val }),
-        errorText: editProjectError,
-        validationHint: !editProjectForm.name.trim()
-          ? { ok: false, text: 'Mohon isi Nama Proyek' }
-          : !editProjectForm.reason.trim()
-            ? { ok: false, text: 'Mohon isi Alasan Perubahan' }
-            : { ok: true, text: 'Data lengkap & siap disimpan' },
-        isSubmitDisabled: !editProjectForm.name.trim() || !editProjectForm.reason.trim(),
-        submitLabel: 'Simpan Perubahan',
-      })}
+      {isEditProjectModalOpen && (() => {
+        const trimmedName = editProjectForm.name.trim();
+        const isDuplicateProjectName = Boolean(
+          trimmedName &&
+          activeBatchProjects.some(
+            (p: any) =>
+              String(p?.name || '').trim().toLowerCase() === trimmedName.toLowerCase() &&
+              String(p?.name || '').trim().toLowerCase() !== editProjectForm.oldProjectName.trim().toLowerCase()
+          )
+        );
+        const isSavingEdit = busyBatchAction === 'edit_project';
+
+        return renderProjectFormModal({
+          mode: 'edit',
+          onClose: () => {
+            if (!isSavingEdit) {
+              setIsEditProjectModalOpen(false);
+              setProjectToEdit(null);
+            }
+          },
+          onSubmit: handleSaveEditProject,
+          zIndexClass: 'z-[10006]',
+          summaryLabel: 'Proyek yang Diedit',
+          summaryTitle: projectToEdit?.name || '-',
+          tagCountText: `${projectToEdit?.count || 0} Tag`,
+          batchCode: activeBatch?.batchId,
+          projectName: editProjectForm.name,
+          onProjectNameChange: (val) => {
+            setEditProjectError(null);
+            setEditProjectForm({ ...editProjectForm, name: val });
+          },
+          specsRequired: false,
+          values: editProjectForm,
+          onChangeValues: (patch) => {
+            setEditProjectError(null);
+            setEditProjectForm({ ...editProjectForm, ...patch });
+          },
+          reasonValue: editProjectForm.reason,
+          onReasonChange: (val) => setEditProjectForm({ ...editProjectForm, reason: val }),
+          errorText: editProjectError,
+          validationHint: !trimmedName
+            ? { ok: false, text: 'Mohon isi Nama Proyek' }
+            : isDuplicateProjectName
+              ? { ok: false, text: `Nama proyek "${trimmedName}" sudah digunakan di batch ini` }
+              : { ok: true, text: 'Data proyek siap disimpan' },
+          isSubmitDisabled: !trimmedName || isDuplicateProjectName || isSavingEdit,
+          isSubmitting: isSavingEdit,
+          submitLabel: isSavingEdit ? 'Menyimpan...' : 'Simpan Perubahan',
+        });
+      })()}
 
       {/* MODAL KONFIRMASI LEPAS ALOKASI PROYEK */}
       {deallocatingProject && (
@@ -7702,6 +7730,7 @@ export default function App() {
           ? { ok: false, text: 'Mohon isi Nama Proyek & Spesifikasi' }
           : { ok: true, text: 'Data alokasi siap disimpan' },
         isSubmitDisabled: !allocationForm.project.trim() || !allocationForm.specs.trim() || busyBatchAction === 'allocate',
+        isSubmitting: busyBatchAction === 'allocate',
         submitLabel: busyBatchAction === 'allocate' ? 'Menyimpan...' : 'Simpan & Alokasikan',
       })}
 
@@ -7873,7 +7902,7 @@ export default function App() {
                         {activeBatch?.qrType === 'static' ? 'QR Statis' : 'QR Dinamis'}
                       </span>
                       <span className="font-mono text-xs text-slate-600 dark:text-zinc-300 truncate">
-                        {activeBatch?.redirectUrl || 'https://cek.sumas.id/'}
+                        {activeBatch?.redirectUrl || DEFAULT_QR_REDIRECT_URL}
                       </span>
                     </div>
 
@@ -8230,7 +8259,7 @@ export default function App() {
                         key={proj.name || idx}
                         className="bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 hover:border-[#c28e62]/40 rounded-xl px-4 py-3.5 transition-colors"
                       >
-                        {/* Baris 1: Nama Proyek, Tanggal & Jumlah Tag */}
+                        {/* Baris 1: Nama Proyek, Tanggal, Jumlah Tag & Aksi Edit */}
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -8243,9 +8272,20 @@ export default function App() {
                               {proj.date}
                             </p>
                           </div>
-                          <span className="px-2.5 py-1 rounded-full bg-[#c28e62]/10 text-[#c28e62] text-xs font-bold tabular-nums shrink-0">
-                            {proj.count} Tag
-                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="px-2.5 py-1 rounded-full bg-[#c28e62]/10 text-[#c28e62] text-xs font-bold tabular-nums">
+                              {proj.count} Tag
+                            </span>
+                            {canAllocateBatch && activeBatch?.status !== 'Disuspend' && (
+                              <button
+                                type="button"
+                                onClick={() => openEditProjectModal(proj)}
+                                className="h-8 px-3.5 rounded-full border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-slate-50 dark:hover:bg-zinc-700 text-slate-700 dark:text-zinc-200 text-xs font-semibold inline-flex items-center justify-center whitespace-nowrap active:scale-95 transition-all"
+                              >
+                                Edit Proyek
+                              </button>
+                            )}
+                          </div>
                         </div>
 
                         {/* Baris 2: Spesifikasi Ringkas */}
@@ -8297,6 +8337,31 @@ export default function App() {
                             )}
                           </div>
                         </div>
+
+                        {((proj.prodCode && proj.prodCode !== '-') || (proj.note && proj.note !== '-')) && (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-2 mt-2.5 pt-2.5 border-t border-slate-100 dark:border-zinc-800/80 text-xs">
+                            {proj.prodCode && proj.prodCode !== '-' && (
+                              <div className="min-w-0">
+                                <span className="block text-[10px] font-medium uppercase tracking-wide text-slate-400 dark:text-zinc-500">
+                                  Kode Produksi
+                                </span>
+                                <span className="font-semibold text-slate-700 dark:text-zinc-200 break-words">
+                                  {proj.prodCode}
+                                </span>
+                              </div>
+                            )}
+                            {proj.note && proj.note !== '-' && (
+                              <div className={`min-w-0 ${proj.prodCode && proj.prodCode !== '-' ? 'sm:col-span-2' : 'sm:col-span-3'}`}>
+                                <span className="block text-[10px] font-medium uppercase tracking-wide text-slate-400 dark:text-zinc-500">
+                                  Catatan
+                                </span>
+                                <span className="font-medium text-slate-600 dark:text-zinc-300 break-words">
+                                  {proj.note}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         {/* Baris 2.5: Tag & PIN Teralokasi Langsung di Kartu Proyek (Sama Interaktif Seperti Daftar Tag) */}
                         {Array.isArray(proj.allocatedTags) &&
@@ -8567,11 +8632,7 @@ export default function App() {
                   <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto justify-end">
                     {canDownloadBatch && (
                       <ModalButton
-                        variant={
-                          hasAllocatedTabSelection && (canDeleteBatch || (canAllocateBatch && (selectedTagKind === 'allocated' || isB2BBatch(activeBatch))))
-                            ? 'secondary'
-                            : 'primary'
-                        }
+                        variant="secondary"
                         onClick={() => {
                           if (activeBatch) {
                             openDownloadModal(activeBatch);
@@ -10197,8 +10258,8 @@ export default function App() {
                                     {b.logo ? (
                                       <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white dark:bg-zinc-800 border border-slate-200/80 dark:border-zinc-700/80 p-1 flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
                                         <img 
-                                          src={b.name.toLowerCase() === 'sumas' && (!b.logo || b.logo.includes('541888946425') || b.logo.includes('logo_vertikal')) ? '/assets/brand/logo_horizontal.svg' : b.logo} 
-                                          alt={b.name} 
+                                          src={b.logo} 
+                                          alt={b.name}  
                                           onError={(e) => {
                                             const el = e.currentTarget;
                                             el.onerror = null;
@@ -10247,8 +10308,8 @@ export default function App() {
                                         {b.logo ? (
                                           <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-white dark:bg-zinc-800 border border-slate-200/80 dark:border-zinc-700/80 p-1 flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-105 transition-transform">
                                             <img 
-                                              src={b.name.toLowerCase() === 'sumas' && (!b.logo || b.logo.includes('541888946425') || b.logo.includes('logo_vertikal')) ? '/assets/brand/logo_horizontal.svg' : b.logo} 
-                                              alt={b.name} 
+                                              src={b.logo} 
+                                              alt={b.name}  
                                               onError={(e) => {
                                                 const el = e.currentTarget;
                                                 el.onerror = null;
@@ -10748,8 +10809,8 @@ export default function App() {
                           <div className="w-full sm:w-44 sm:h-44 md:w-48 md:h-48 aspect-square max-w-[200px] sm:max-w-none rounded-2xl overflow-hidden bg-slate-50 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700/80 p-3.5 sm:p-4 flex items-center justify-center shadow-xs">
                             {brandToView.logo ? (
                               <img 
-                                src={brandToView.name.toLowerCase() === 'sumas' && (!brandToView.logo || brandToView.logo.includes('541888946425') || brandToView.logo.includes('logo_vertikal')) ? '/assets/brand/logo_horizontal.svg' : brandToView.logo} 
-                                alt={brandToView.name} 
+                                src={brandToView.logo} 
+                                alt={brandToView.name}  
                                 onError={(e) => {
                                   const el = e.currentTarget;
                                   el.onerror = null;

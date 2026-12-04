@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
+import { DEFAULT_QR_REDIRECT_URL } from '../config/appConfig';
 import { KODE_MONO_BOLD_BASE64 } from './kodeMonoFont';
 import {
   createQrCodeDataUrl,
@@ -836,7 +837,7 @@ export function generateTagsCsv(batch: BatchItem, tags: TagItem[]): Blob {
       sanitizeCsvCell(batch.brand),
       sanitizeCsvCell(batch.sku),
       sanitizeCsvCell(batch.qrType === 'static' ? 'QR Statis' : 'QR Dinamis'),
-      sanitizeCsvCell(batch.redirectUrl || 'https://cek.sumas.id/'),
+      sanitizeCsvCell(batch.redirectUrl || DEFAULT_QR_REDIRECT_URL),
     ];
   });
 

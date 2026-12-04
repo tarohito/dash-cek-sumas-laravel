@@ -206,12 +206,7 @@ export const BrandPage: React.FC<BrandPageProps> = ({
                       <div className="flex items-center gap-3">
                         {brand.logo ? (
                           <img
-                            src={
-                              brand.name.toLowerCase() === 'sumas' &&
-                              (!brand.logo || brand.logo.includes('541888946425') || brand.logo.includes('logo_vertikal'))
-                                ? '/assets/brand/logo_horizontal.svg'
-                                : brand.logo
-                            }
+                            src={brand.logo}
                             alt={brand.name}
                             onError={(e) => {
                               const el = e.currentTarget;

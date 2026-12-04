@@ -86,7 +86,7 @@ class AuthController extends Controller
 
     public function demoAccounts(): JsonResponse
     {
-        if (!filter_var(env('APP_DEMO_ACCOUNTS', true), FILTER_VALIDATE_BOOLEAN)) {
+        if (!config('app.demo_accounts', false)) {
             return response()->json([]);
         }
 
