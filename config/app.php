@@ -56,10 +56,7 @@ return [
 
     'qr_default_redirect_url' => env('QR_DEFAULT_REDIRECT_URL', 'https://cek.sumas.id/'),
 
-    'demo_accounts' => filter_var(
-        env('APP_DEMO_ACCOUNTS', env('APP_ENV', 'production') !== 'production'),
-        FILTER_VALIDATE_BOOLEAN
-    ),
+    'demo_accounts' => filter_var(env('APP_DEMO_ACCOUNTS', true), FILTER_VALIDATE_BOOLEAN),
 
     'seed_default_password' => env('SEED_DEFAULT_PASSWORD'),
 
